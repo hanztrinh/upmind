@@ -41,9 +41,9 @@ function Sel({ label, options, ...p }) {
 
 function Modal({ open, onClose, title, children }) {
   if (!open) return null;
-  return <div className="fixed inset-0 z-50 flex items-end justify-center fade-in">
+  return <div className="fixed inset-0 z-[999] flex items-end justify-center fade-in">
     <div className="absolute inset-0 bg-black/65" onClick={onClose} />
-    <div className="relative bg-card rounded-t-2xl p-4 pb-8 w-full max-w-md max-h-[82vh] overflow-y-auto border border-brd">
+    <div className="relative bg-card rounded-t-2xl p-4 w-full max-w-md max-h-[82vh] overflow-y-auto border border-brd" style={{paddingBottom:"calc(80px + env(safe-area-inset-bottom))"}}>
       <div className="w-9 h-1 rounded bg-brd mx-auto mb-3" />
       <div className="flex justify-between items-center mb-3.5">
         <h3 className="text-[15px] font-bold">{title}</h3>
