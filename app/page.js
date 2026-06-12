@@ -9,8 +9,20 @@ const fmt = (n) => n?.toLocaleString("vi-VN") ?? "0";
 const today = () => new Date().toISOString().slice(0, 10);
 const monthKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`; };
 const daysIn = (m) => { const [y, mo] = m.split("-").map(Number); return new Date(y, mo, 0).getDate(); };
+const monthLabelOf = (m) => { const [y, mo] = m.split("-"); return `T${parseInt(mo)}/${y}`; };
 
-/* ── Tiny UI components ── */
+// Quy tắc lên lớp: trả về { type, to?/options? }
+const promoteNext = (subject) => {
+  const m = (subject || "").match(/^(Toán|Lý|Hoá|KHTN)\s+(\d+)$/);
+  if (!m) return { type: "manual" };
+  const mon = m[1]; const g = parseInt(m[2]);
+  if (g === 12) return { type: "graduate" };
+  if (mon === "KHTN" && g === 9) return { type: "choice", options: ["Toán 10", "Lý 10", "Hoá 10"] };
+  const next = `${mon} ${g + 1}`;
+  return SUBJECTS.includes(next) ? { type: "normal", to: next } : { type: "manual" };
+};
+
+/* ── UI components ── */
 function Badge({ children, color }) {
   const colors = { green:"bg-ok/20 text-ok", red:"bg-bad/20 text-bad", dim:"bg-dim/20 text-dim", orange:"bg-warn/20 text-warn", accent:"bg-accent/20 text-accent" };
   return <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${colors[color]||colors.accent}`}>{children}</span>;
@@ -43,7 +55,7 @@ function Modal({ open, onClose, title, children }) {
   if (!open) return null;
   return <div className="fixed inset-0 z-[999] flex items-end justify-center fade-in">
     <div className="absolute inset-0 bg-black/65" onClick={onClose} />
-    <div className="relative bg-card rounded-t-2xl p-4 w-full max-w-md max-h-[82vh] overflow-y-auto border border-brd" style={{paddingBottom:"calc(80px + env(safe-area-inset-bottom))"}}>
+    <div className="relative bg-card rounded-t-2xl p-4 w-full max-w-md max-h-[85vh] overflow-y-auto border border-brd" style={{paddingBottom:"calc(80px + env(safe-area-inset-bottom))"}}>
       <div className="w-9 h-1 rounded bg-brd mx-auto mb-3" />
       <div className="flex justify-between items-center mb-3.5">
         <h3 className="text-[15px] font-bold">{title}</h3>
@@ -56,10 +68,10 @@ function Modal({ open, onClose, title, children }) {
 
 function Toast({ msg }) {
   if (!msg) return null;
-  return <div className="fixed bottom-20 left-1/2 -translate-x-1/2 bg-ok text-bg px-5 py-2 rounded-full text-xs font-semibold z-[60] shadow-lg fade-in">{msg}</div>;
+  return <div className="fixed bottom-20 left-1/2 -translate-x-1/2 bg-ok text-bg px-5 py-2 rounded-full text-xs font-semibold z-[1000] shadow-lg fade-in">{msg}</div>;
 }
 
-/* ── Main App ── */
+/* ══════════════════════ MAIN APP ══════════════════════ */
 export default function App() {
   const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState("attendance");
@@ -70,8 +82,10 @@ export default function App() {
   const [payments, setPayments] = useState([]);
   const [extTeachers, setExtTeachers] = useState([]);
   const [extRentals, setExtRentals] = useState([]);
+  const [extPayments, setExtPayments] = useState([]);
   const [intTeachers, setIntTeachers] = useState([]);
   const [intShifts, setIntShifts] = useState([]);
+  const [intPayments, setIntPayments] = useState([]);
   const [expenses, setExpenses] = useState([]);
 
   const dim = daysIn(month);
@@ -79,39 +93,42 @@ export default function App() {
   const monthLabel = `T${selMon}/${month.split("-")[0]}`;
   const showToast = (m) => { setToast(m); setTimeout(() => setToast(""), 2000); };
 
-  // ── Load all data ──
   const loadAll = useCallback(async () => {
-    const [y, mo] = month.split("-").map(Number);
     const startDate = `${month}-01`;
     const endDate = `${month}-${String(daysIn(month)).padStart(2, "0")}`;
-
-    const [sRes, aRes, pRes, etRes, erRes, itRes, isRes, exRes] = await Promise.all([
+    const [sRes, aRes, pRes, etRes, erRes, epRes, itRes, isRes, ipRes, exRes] = await Promise.all([
       supabase.from("students").select("*").order("name"),
       supabase.from("attendance").select("*").gte("date", startDate).lte("date", endDate),
       supabase.from("payments").select("*").eq("month", month),
       supabase.from("ext_teachers").select("*").order("name"),
       supabase.from("ext_rentals").select("*").gte("date", startDate).lte("date", endDate),
+      supabase.from("ext_payments").select("*").eq("month", month),
       supabase.from("int_teachers").select("*").order("name"),
       supabase.from("int_shifts").select("*").gte("date", startDate).lte("date", endDate),
+      supabase.from("int_payments").select("*").eq("month", month),
       supabase.from("expenses").select("*").eq("month", month),
     ]);
-
     setStudents(sRes.data || []);
     setAttendance(aRes.data || []);
     setPayments(pRes.data || []);
     setExtTeachers(etRes.data || []);
     setExtRentals(erRes.data || []);
+    setExtPayments(epRes.data || []);
     setIntTeachers(itRes.data || []);
     setIntShifts(isRes.data || []);
+    setIntPayments(ipRes.data || []);
     setExpenses(exRes.data || []);
     setLoaded(true);
   }, [month]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
-  // ── Attendance helpers ──
-  const getAtt = (sid, date) => attendance.find(a => a.student_id === sid && a.date === date)?.status || null;
+  // HS đang học (ẩn tốt nghiệp)
+  const activeStudents = useMemo(() => students.filter(s => s.status !== "graduated"), [students]);
+  const gradStudents = useMemo(() => students.filter(s => s.status === "graduated"), [students]);
 
+  /* ── Attendance ── */
+  const getAtt = (sid, date) => attendance.find(a => a.student_id === sid && a.date === date)?.status || null;
   const setAtt = async (sid, date, val) => {
     const existing = attendance.find(a => a.student_id === sid && a.date === date);
     if (val) {
@@ -127,24 +144,48 @@ export default function App() {
       setAttendance(prev => prev.filter(a => a.id !== existing.id));
     }
   };
-
   const countSessions = (sid) => attendance.filter(a => a.student_id === sid && a.status === "present").length;
 
-  // ── Payment helpers ──
+  /* ── Payments: HS ── */
   const isPaid = (sid) => payments.find(p => p.student_id === sid)?.paid || false;
   const togglePaid = async (sid) => {
-    const existing = payments.find(p => p.student_id === sid);
-    const newVal = !isPaid(sid);
-    if (existing) {
-      await supabase.from("payments").update({ paid: newVal }).eq("id", existing.id);
-      setPayments(prev => prev.map(p => p.id === existing.id ? { ...p, paid: newVal } : p));
+    const ex = payments.find(p => p.student_id === sid);
+    if (ex) {
+      await supabase.from("payments").update({ paid: !ex.paid }).eq("id", ex.id);
+      setPayments(prev => prev.map(p => p.id === ex.id ? { ...p, paid: !ex.paid } : p));
     } else {
       const { data } = await supabase.from("payments").insert({ student_id: sid, month, paid: true }).select().single();
       if (data) setPayments(prev => [...prev, data]);
     }
   };
 
-  // ── Copy message ──
+  /* ── Payments: GV thuê phòng ── */
+  const isExtPaid = (tid) => extPayments.find(p => p.teacher_id === tid)?.paid || false;
+  const toggleExtPaid = async (tid) => {
+    const ex = extPayments.find(p => p.teacher_id === tid);
+    if (ex) {
+      await supabase.from("ext_payments").update({ paid: !ex.paid }).eq("id", ex.id);
+      setExtPayments(prev => prev.map(p => p.id === ex.id ? { ...p, paid: !ex.paid } : p));
+    } else {
+      const { data } = await supabase.from("ext_payments").insert({ teacher_id: tid, month, paid: true }).select().single();
+      if (data) setExtPayments(prev => [...prev, data]);
+    }
+  };
+
+  /* ── Payments: GV nội bộ ── */
+  const isIntPaid = (tid) => intPayments.find(p => p.teacher_id === tid)?.paid || false;
+  const toggleIntPaid = async (tid) => {
+    const ex = intPayments.find(p => p.teacher_id === tid);
+    if (ex) {
+      await supabase.from("int_payments").update({ paid: !ex.paid }).eq("id", ex.id);
+      setIntPayments(prev => prev.map(p => p.id === ex.id ? { ...p, paid: !ex.paid } : p));
+    } else {
+      const { data } = await supabase.from("int_payments").insert({ teacher_id: tid, month, paid: true }).select().single();
+      if (data) setIntPayments(prev => [...prev, data]);
+    }
+  };
+
+  /* ── Copy messages ── */
   const copyMsg = (s) => {
     const sessions = countSessions(s.id);
     const total = sessions * s.price;
@@ -152,13 +193,18 @@ export default function App() {
     navigator.clipboard.writeText(msg).then(() => showToast("Đã copy tin nhắn!")).catch(() => showToast("Không copy được"));
   };
 
-  // ── Export CSV ──
+  const copyRentMsg = (t, hours, total) => {
+    const msg = `Cho em gửi tiền thuê phòng tháng ${selMon} của anh/chị ạ.\nTổng số tiếng: ${hours}\nTổng tiền: ${fmt(total)}đ\nAnh/chị chuyển khoản giúp em theo STK sau: TP Bank - 02317736888 - TRINH XUAN HOANG\nNội dung: chuyen khoan\nEm cám ơn ạ!`;
+    navigator.clipboard.writeText(msg).then(() => showToast("Đã copy tin nhắn!")).catch(() => showToast("Không copy được"));
+  };
+
+  /* ── Export CSV ── */
   const exportCSV = () => {
     let csv = "\uFEFF";
     csv += "STT,Họ tên,Môn,Đơn giá,";
     for (let d = 1; d <= dim; d++) csv += `Ngày ${d},`;
     csv += "Tổng buổi,Thành tiền,Thanh toán\n";
-    students.forEach((s, i) => {
+    activeStudents.forEach((s, i) => {
       csv += `${i+1},"${s.name}","${s.subject}",${s.price},`;
       for (let d = 1; d <= dim; d++) {
         const st = getAtt(s.id, `${month}-${String(d).padStart(2,"0")}`);
@@ -167,15 +213,15 @@ export default function App() {
       const sessions = countSessions(s.id);
       csv += `${sessions},${sessions*s.price},"${isPaid(s.id)?"Đã thu":"Chưa thu"}"\n`;
     });
-    csv += "\n\nGV thuê phòng\nTên,Phòng,Đơn giá/tiếng,Tổng tiếng,Thành tiền\n";
+    csv += "\n\nGV thuê phòng\nTên,Phòng,Đơn giá/tiếng,Tổng tiếng,Thành tiền,Thanh toán\n";
     extTeachers.forEach(t => {
       const h = extRentals.filter(r => r.teacher_id === t.id).reduce((a, r) => a + Number(r.hours), 0);
-      csv += `"${t.name}","${t.room}",${t.price_per_hour},${h},${h*t.price_per_hour}\n`;
+      csv += `"${t.name}","${t.room}",${t.price_per_hour},${h},${h*t.price_per_hour},"${isExtPaid(t.id)?"Đã thu":"Chưa thu"}"\n`;
     });
-    csv += "\n\nGV nội bộ\nTên,Môn,Lương/ca,Số ca,Thành tiền\n";
+    csv += "\n\nGV nội bộ\nTên,Môn,Lương/ca,Số ca,Thành tiền,Thanh toán\n";
     intTeachers.forEach(t => {
       const shifts = intShifts.filter(s => s.teacher_id === t.id).length;
-      csv += `"${t.name}","${t.subject}",${t.pay_per_shift},${shifts},${shifts*t.pay_per_shift}\n`;
+      csv += `"${t.name}","${t.subject}",${t.pay_per_shift},${shifts},${shifts*t.pay_per_shift},"${isIntPaid(t.id)?"Đã trả":"Chưa trả"}"\n`;
     });
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -184,7 +230,7 @@ export default function App() {
     showToast("Đã tải file!");
   };
 
-  // ── Revenue calc ──
+  /* ── Revenue ── */
   const rev = useMemo(() => {
     let tuition = 0; students.forEach(s => { tuition += countSessions(s.id) * s.price; });
     let rental = 0; extRentals.forEach(r => { const t = extTeachers.find(x => x.id === r.teacher_id); rental += Number(r.hours) * (t?.price_per_hour || 0); });
@@ -195,7 +241,7 @@ export default function App() {
 
   if (!loaded) return <div className="flex items-center justify-center h-screen text-accent text-sm">Đang tải...</div>;
 
-  const props = { students, setStudents, attendance, setAttendance, payments, setPayments, extTeachers, setExtTeachers, extRentals, setExtRentals, intTeachers, setIntTeachers, intShifts, setIntShifts, expenses, setExpenses, month, setMonth, dim, monthLabel, selMon, getAtt, setAtt, countSessions, isPaid, togglePaid, copyMsg, exportCSV, rev, showToast, loadAll };
+  const props = { students, activeStudents, gradStudents, setStudents, attendance, month, setMonth, dim, monthLabel, selMon, getAtt, setAtt, countSessions, isPaid, togglePaid, isExtPaid, toggleExtPaid, isIntPaid, toggleIntPaid, copyMsg, copyRentMsg, exportCSV, rev, showToast, loadAll, extTeachers, setExtTeachers, extRentals, setExtRentals, intTeachers, setIntTeachers, intShifts, setIntShifts, expenses, setExpenses };
 
   return <div className="min-h-screen pb-[68px]">
     <Toast msg={toast} />
@@ -214,17 +260,15 @@ export default function App() {
   </div>;
 }
 
-/* ══════════════════════════════════════════════════════════ */
-/* ATTENDANCE */
-/* ══════════════════════════════════════════════════════════ */
-function AttendancePage({ students, attendance, month, setMonth, dim, monthLabel, getAtt, setAtt, countSessions, showToast }) {
+/* ══════════════════════ ATTENDANCE ══════════════════════ */
+function AttendancePage({ activeStudents, students, attendance, month, setMonth, dim, monthLabel, getAtt, setAtt, countSessions, showToast }) {
   const [sub, setSub] = useState("today");
   const [selDate, setSelDate] = useState(today());
   const [filterSub, setFilterSub] = useState("all");
   const [selSt, setSelSt] = useState("all");
 
-  const allSubs = [...new Set(students.map(s => s.subject))].sort();
-  const filtered = filterSub === "all" ? students : students.filter(s => s.subject === filterSub);
+  const allSubs = [...new Set(activeStudents.map(s => s.subject))].sort();
+  const filtered = filterSub === "all" ? activeStudents : activeStudents.filter(s => s.subject === filterSub);
   const present = filtered.filter(s => getAtt(s.id, selDate) === "present").length;
   const absent = filtered.filter(s => getAtt(s.id, selDate) === "absent").length;
 
@@ -246,7 +290,7 @@ function AttendancePage({ students, attendance, month, setMonth, dim, monthLabel
     {sub === "today" ? <>
       <Inp type="date" value={selDate} onChange={e => setSelDate(e.target.value)} label="Ngày" />
       <div className="flex gap-1.5 overflow-x-auto pb-1 mb-2.5">
-        <Btn s="sm" v={filterSub==="all"?"primary":"ghost"} onClick={() => setFilterSub("all")}>Tất cả ({students.length})</Btn>
+        <Btn s="sm" v={filterSub==="all"?"primary":"ghost"} onClick={() => setFilterSub("all")}>Tất cả ({activeStudents.length})</Btn>
         {allSubs.map(s => <Btn key={s} s="sm" v={filterSub===s?"primary":"ghost"} onClick={() => setFilterSub(s)}>{s}</Btn>)}
       </div>
       <div className="flex gap-1.5 mb-3">
@@ -297,21 +341,175 @@ function AttendancePage({ students, attendance, month, setMonth, dim, monthLabel
   </div>;
 }
 
-/* ══════════════════════════════════════════════════════════ */
-/* STUDENTS */
-/* ══════════════════════════════════════════════════════════ */
-function StudentsPage({ students, setStudents, month, monthLabel, countSessions, isPaid, togglePaid, copyMsg, showToast }) {
+/* ══════════════════════ STUDENT DETAIL ══════════════════════ */
+function StudentDetail({ student, onClose }) {
+  const [m, setM] = useState(monthKey());
+  const [att, setAtt] = useState([]);
+  const [pays, setPays] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!student) return;
+    (async () => {
+      setLoading(true);
+      const dimm = daysIn(m);
+      const [aRes, pRes] = await Promise.all([
+        supabase.from("attendance").select("*").eq("student_id", student.id).gte("date", `${m}-01`).lte("date", `${m}-${String(dimm).padStart(2,"0")}`),
+        supabase.from("payments").select("*").eq("student_id", student.id).order("month", { ascending: false }),
+      ]);
+      setAtt(aRes.data || []); setPays(pRes.data || []); setLoading(false);
+    })();
+  }, [student, m]);
+
+  if (!student) return null;
+
+  const dimm = daysIn(m);
+  const [yy, mm] = m.split("-").map(Number);
+  const offset = (new Date(yy, mm - 1, 1).getDay() + 6) % 7; // T2 đầu tuần
+  const attMap = {}; att.forEach(a => { attMap[a.date] = a.status; });
+  const presentDays = att.filter(a => a.status === "present").length;
+  const absentDays = att.filter(a => a.status === "absent").length;
+
+  const cells = [];
+  for (let i = 0; i < offset; i++) cells.push(null);
+  for (let d = 1; d <= dimm; d++) cells.push(d);
+
+  return <Modal open={true} onClose={onClose} title={student.name}>
+    <div className="text-[11px] text-dim mb-3">{student.subject} · {fmt(student.price)}đ/buổi</div>
+
+    <div className="flex justify-between items-center mb-2">
+      <h4 className="text-xs font-bold">Lịch điểm danh</h4>
+      <input type="month" value={m} onChange={e => setM(e.target.value)} className="bg-inp border border-brd rounded-lg px-2 py-1 text-white text-[11px] outline-none" />
+    </div>
+
+    {loading ? <div className="text-center py-6 text-dim text-xs">Đang tải...</div> : <>
+      <div className="flex gap-1.5 mb-2">
+        <Badge color="green">Học: {presentDays}</Badge>
+        <Badge color="red">Vắng: {absentDays}</Badge>
+        <Badge color="accent">{fmt(presentDays * student.price)}đ</Badge>
+      </div>
+
+      <div className="grid grid-cols-7 gap-1 mb-1">
+        {["T2","T3","T4","T5","T6","T7","CN"].map(d => <div key={d} className="text-center text-[9px] text-dim font-semibold py-1">{d}</div>)}
+      </div>
+      <div className="grid grid-cols-7 gap-1 mb-4">
+        {cells.map((d, i) => {
+          if (d === null) return <div key={`e${i}`} />;
+          const date = `${m}-${String(d).padStart(2, "0")}`;
+          const st = attMap[date];
+          return <div key={date} className={`aspect-square flex items-center justify-center rounded-lg text-[11px] font-medium border ${
+            st === "present" ? "bg-ok/20 text-ok border-ok/40" :
+            st === "absent" ? "bg-bad/20 text-bad border-bad/40" :
+            "bg-inp text-dim border-brd"
+          }`}>{d}</div>;
+        })}
+      </div>
+
+      <h4 className="text-xs font-bold mb-2">Lịch sử học phí</h4>
+      {pays.length === 0 ? <div className="text-center py-4 text-dim text-[11px]">Chưa có ghi nhận thanh toán</div> :
+        <div className="flex flex-col gap-1">
+          {pays.map(p =>
+            <div key={p.id} className="flex justify-between items-center px-2.5 py-1.5 bg-inp rounded-lg text-xs">
+              <span>{monthLabelOf(p.month)}</span>
+              <Badge color={p.paid ? "green" : "red"}>{p.paid ? "Đã thu" : "Chưa thu"}</Badge>
+            </div>
+          )}
+        </div>}
+      <p className="text-[9px] text-dim mt-2">* Chỉ hiển thị các tháng đã từng được đánh dấu thu/chưa thu</p>
+    </>}
+  </Modal>;
+}
+
+/* ══════════════════════ PROMOTION (LÊN LỚP) ══════════════════════ */
+function PromotionModal({ open, onClose, activeStudents, loadAll, showToast }) {
+  const [items, setItems] = useState([]);
+  const [applying, setApplying] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setItems(activeStudents.map(s => {
+      const p = promoteNext(s.subject);
+      return {
+        id: s.id, name: s.name, from: s.subject, type: p.type,
+        options: p.options || null,
+        to: p.type === "normal" ? p.to : p.type === "choice" ? p.options[0] : p.type === "manual" ? s.subject : null,
+        checked: p.type !== "manual",
+      };
+    }));
+  }, [open, activeStudents]);
+
+  if (!open) return null;
+  const selected = items.filter(i => i.checked);
+
+  const apply = async () => {
+    if (selected.length === 0) return;
+    if (!confirm(`Xác nhận lên lớp cho ${selected.length} học sinh? Hành động này áp dụng ngay.`)) return;
+    setApplying(true);
+    await Promise.all(selected.map(i =>
+      i.type === "graduate"
+        ? supabase.from("students").update({ status: "graduated" }).eq("id", i.id)
+        : supabase.from("students").update({ subject: i.to }).eq("id", i.id)
+    ));
+    setApplying(false);
+    await loadAll();
+    showToast(`Đã lên lớp ${selected.length} HS!`);
+    onClose();
+  };
+
+  const toggleItem = (id) => setItems(prev => prev.map(i => i.id === id ? { ...i, checked: !i.checked } : i));
+  const setTo = (id, to) => setItems(prev => prev.map(i => i.id === id ? { ...i, to } : i));
+
+  return <Modal open={open} onClose={onClose} title="🎓 Lên lớp toàn trung tâm">
+    <p className="text-[11px] text-dim mb-3">Xem trước và bỏ chọn những bạn không lên lớp (ở lại lớp / nghỉ học). HS lớp 12 sẽ được đánh dấu Tốt nghiệp và ẩn khỏi danh sách (dữ liệu vẫn được giữ).</p>
+    <div className="flex gap-1.5 mb-3">
+      <Badge color="accent">Đã chọn: {selected.length}/{items.length}</Badge>
+      <Badge color="orange">🎓 Tốt nghiệp: {selected.filter(i=>i.type==="graduate").length}</Badge>
+    </div>
+    <div className="flex flex-col gap-1.5 mb-4">
+      {items.map(i =>
+        <div key={i.id} className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border ${i.checked ? "bg-card border-accent/40" : "bg-inp border-brd opacity-60"}`}>
+          <input type="checkbox" checked={i.checked} onChange={() => toggleItem(i.id)} className="w-4 h-4 accent-[#7c6ef0] shrink-0 cursor-pointer" />
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-medium truncate">{i.name}</div>
+            <div className="text-[10px] text-dim flex items-center gap-1 flex-wrap">
+              <span>{i.from}</span><span>→</span>
+              {i.type === "graduate" ? <span className="text-warn font-semibold">🎓 Tốt nghiệp</span> :
+               i.type === "choice" ?
+                <select value={i.to} onChange={e => setTo(i.id, e.target.value)} className="bg-inp border border-brd rounded px-1 py-0.5 text-white text-[10px] outline-none">
+                  {i.options.map(o => <option key={o} value={o}>{o}</option>)}
+                </select> :
+               i.type === "manual" ?
+                <select value={i.to} onChange={e => setTo(i.id, e.target.value)} className="bg-inp border border-brd rounded px-1 py-0.5 text-white text-[10px] outline-none">
+                  {SUBJECTS.map(o => <option key={o} value={o}>{o}</option>)}
+                </select> :
+                <span className="text-ok font-semibold">{i.to}</span>}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+    <Btn onClick={apply} disabled={applying || selected.length === 0} className="w-full justify-center">
+      {applying ? "Đang xử lý..." : `Xác nhận lên lớp ${selected.length} HS`}
+    </Btn>
+  </Modal>;
+}
+
+/* ══════════════════════ STUDENTS ══════════════════════ */
+function StudentsPage({ activeStudents, gradStudents, setStudents, month, monthLabel, countSessions, isPaid, togglePaid, copyMsg, showToast, loadAll }) {
   const [modal, setModal] = useState(null);
   const [form, setForm] = useState({ name:"", subject:SUBJECTS[0], price:110000 });
   const [editId, setEditId] = useState(null);
   const [bulk, setBulk] = useState("");
   const [search, setSearch] = useState("");
   const [filterSub, setFilterSub] = useState("all");
+  const [detailStudent, setDetailStudent] = useState(null);
+  const [showGrad, setShowGrad] = useState(false);
 
-  const allSubs = [...new Set(students.map(s => s.subject))].sort();
-  const filtered = students.filter(s => {
+  const allSubs = [...new Set(activeStudents.map(s => s.subject))].sort();
+  const baseList = showGrad ? gradStudents : activeStudents;
+  const filtered = baseList.filter(s => {
     const ms = !search || s.name.toLowerCase().includes(search.toLowerCase());
-    const mf = filterSub === "all" || s.subject === filterSub;
+    const mf = showGrad || filterSub === "all" || s.subject === filterSub;
     return ms && mf;
   });
 
@@ -330,9 +528,15 @@ function StudentsPage({ students, setStudents, month, monthLabel, countSessions,
   };
 
   const deleteS = async (id) => {
-    if (!confirm("Xóa học sinh này?")) return;
+    if (!confirm("Xóa học sinh này? Toàn bộ dữ liệu điểm danh của bạn này cũng sẽ bị xóa.")) return;
     await supabase.from("students").delete().eq("id", id);
     setStudents(prev => prev.filter(s => s.id !== id));
+  };
+
+  const restoreS = async (id) => {
+    await supabase.from("students").update({ status: "active" }).eq("id", id);
+    setStudents(prev => prev.map(s => s.id === id ? { ...s, status: "active" } : s));
+    showToast("Đã khôi phục!");
   };
 
   const bulkAdd = async () => {
@@ -347,51 +551,67 @@ function StudentsPage({ students, setStudents, month, monthLabel, countSessions,
     setBulk(""); setModal(null);
   };
 
-  const paidCount = students.filter(s => isPaid(s.id)).length;
+  const paidCount = activeStudents.filter(s => isPaid(s.id)).length;
 
   return <div className="p-3.5 max-w-lg mx-auto fade-in">
-    <div className="flex justify-between items-center mb-3">
+    <div className="flex justify-between items-center mb-3 flex-wrap gap-1.5">
       <div>
         <h2 className="text-[17px] font-extrabold">Học sinh</h2>
-        <p className="text-[10px] text-dim">{students.length} HS · {monthLabel}</p>
+        <p className="text-[10px] text-dim">{activeStudents.length} HS · {monthLabel}</p>
       </div>
       <div className="flex gap-1.5">
         <Btn s="sm" onClick={() => { setForm({name:"",subject:SUBJECTS[0],price:110000}); setModal("add"); }}>+ Thêm</Btn>
         <Btn s="sm" v="ghost" onClick={() => setModal("bulk")}>Nhập DS</Btn>
+        <Btn s="sm" v="orange" onClick={() => setModal("promote")}>🎓 Lên lớp</Btn>
       </div>
     </div>
 
-    <div className="flex gap-2 mb-3"><Badge color="green">Đã thu: {paidCount}</Badge><Badge color="red">Chưa thu: {students.length-paidCount}</Badge></div>
+    <div className="flex gap-2 mb-3 flex-wrap">
+      <Badge color="green">Đã thu: {paidCount}</Badge>
+      <Badge color="red">Chưa thu: {activeStudents.length-paidCount}</Badge>
+      {gradStudents.length > 0 &&
+        <button onClick={() => setShowGrad(!showGrad)} className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer transition-all ${showGrad ? "bg-warn text-bg" : "bg-warn/20 text-warn"}`}>
+          🎓 Tốt nghiệp ({gradStudents.length})
+        </button>}
+    </div>
 
     <div className="relative mb-2.5">
       <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Tìm học sinh..." className="w-full py-2.5 pl-8 pr-3 bg-inp border border-brd rounded-lg text-white text-sm outline-none" />
       <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-dim text-sm">🔍</span>
     </div>
 
-    <div className="flex gap-1.5 overflow-x-auto pb-1 mb-2.5">
+    {!showGrad && <div className="flex gap-1.5 overflow-x-auto pb-1 mb-2.5">
       <Btn s="sm" v={filterSub==="all"?"primary":"ghost"} onClick={() => setFilterSub("all")}>Tất cả</Btn>
       {allSubs.map(s => <Btn key={s} s="sm" v={filterSub===s?"primary":"ghost"} onClick={() => setFilterSub(s)}>{s}</Btn>)}
-    </div>
+    </div>}
 
-    {filtered.length === 0 ? <div className="text-center py-9 text-dim text-xs">{search?"Không tìm thấy":"Chưa có HS"}</div> :
+    {showGrad && <p className="text-[10px] text-warn mb-2">Đang xem danh sách HS đã tốt nghiệp. Bấm 🎓 phía trên để quay lại.</p>}
+
+    {filtered.length === 0 ? <div className="text-center py-9 text-dim text-xs">{search?"Không tìm thấy":showGrad?"Chưa có HS tốt nghiệp":"Chưa có HS"}</div> :
       <div className="flex flex-col gap-1.5">
         {filtered.map(s => {
           const sessions = countSessions(s.id);
           const paid = isPaid(s.id);
           return <div key={s.id} className="bg-card rounded-xl px-3 py-2.5 border border-brd">
             <div className="flex justify-between items-start">
-              <div className="flex-1 min-w-0">
+              <div className="flex-1 min-w-0 cursor-pointer" onClick={() => setDetailStudent(s)}>
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[13px] font-semibold truncate">{s.name}</span>
-                  {paid && <Badge color="green">Đã thu</Badge>}
+                  <span className="text-[13px] font-semibold truncate underline decoration-dotted decoration-dim underline-offset-2">{s.name}</span>
+                  {!showGrad && paid && <Badge color="green">Đã thu</Badge>}
+                  {showGrad && <Badge color="orange">🎓</Badge>}
                 </div>
-                <div className="text-[10px] text-dim mt-0.5">{s.subject} · {fmt(s.price)}đ/buổi · {sessions} buổi = {fmt(sessions*s.price)}đ</div>
+                <div className="text-[10px] text-dim mt-0.5">{s.subject} · {fmt(s.price)}đ/buổi{!showGrad && ` · ${sessions} buổi = ${fmt(sessions*s.price)}đ`}</div>
               </div>
               <div className="flex gap-1 shrink-0 ml-1.5">
-                <Btn s="sm" v={paid?"success":"orange"} onClick={() => { togglePaid(s.id); showToast(paid?"Bỏ đánh dấu":"Đã thu!"); }}>{paid?"💰":"Thu"}</Btn>
-                <Btn s="sm" v="ghost" onClick={() => copyMsg(s)}>📋</Btn>
-                <Btn s="sm" v="ghost" onClick={() => { setEditId(s.id); setForm({name:s.name,subject:s.subject,price:s.price}); setModal("edit"); }}>✏️</Btn>
-                <Btn s="sm" v="danger" onClick={() => deleteS(s.id)}>🗑</Btn>
+                {showGrad ? <>
+                  <Btn s="sm" v="success" onClick={() => restoreS(s.id)}>Khôi phục</Btn>
+                  <Btn s="sm" v="danger" onClick={() => deleteS(s.id)}>🗑</Btn>
+                </> : <>
+                  <Btn s="sm" v={paid?"success":"orange"} onClick={() => { togglePaid(s.id); showToast(paid?"Bỏ đánh dấu":"Đã thu!"); }}>{paid?"💰":"Thu"}</Btn>
+                  <Btn s="sm" v="ghost" onClick={() => copyMsg(s)}>📋</Btn>
+                  <Btn s="sm" v="ghost" onClick={() => { setEditId(s.id); setForm({name:s.name,subject:s.subject,price:s.price}); setModal("edit"); }}>✏️</Btn>
+                  <Btn s="sm" v="danger" onClick={() => deleteS(s.id)}>🗑</Btn>
+                </>}
               </div>
             </div>
           </div>;
@@ -411,13 +631,15 @@ function StudentsPage({ students, setStudents, month, monthLabel, countSessions,
       <textarea value={bulk} onChange={e => setBulk(e.target.value)} rows={6} placeholder={"Nguyễn Văn A, Toán 10, 110000\nTrần Thị B, Lý 11, 110000"} className="w-full p-2.5 bg-inp border border-brd rounded-lg text-white text-xs outline-none resize-y" />
       <Btn onClick={bulkAdd} className="w-full justify-center mt-1.5">Nhập {bulk.split("\n").filter(l=>l.trim()).length} HS</Btn>
     </Modal>
+
+    <PromotionModal open={modal==="promote"} onClose={() => setModal(null)} activeStudents={activeStudents} loadAll={loadAll} showToast={showToast} />
+
+    {detailStudent && <StudentDetail student={detailStudent} onClose={() => setDetailStudent(null)} />}
   </div>;
 }
 
-/* ══════════════════════════════════════════════════════════ */
-/* TEACHERS */
-/* ══════════════════════════════════════════════════════════ */
-function TeachersPage({ extTeachers, setExtTeachers, extRentals, setExtRentals, intTeachers, setIntTeachers, intShifts, setIntShifts, month, monthLabel, showToast }) {
+/* ══════════════════════ TEACHERS ══════════════════════ */
+function TeachersPage({ extTeachers, setExtTeachers, extRentals, setExtRentals, intTeachers, setIntTeachers, intShifts, setIntShifts, month, monthLabel, showToast, isExtPaid, toggleExtPaid, isIntPaid, toggleIntPaid, copyRentMsg }) {
   const [sub, setSub] = useState("ext");
   const [modal, setModal] = useState(null);
   const [form, setForm] = useState({});
@@ -470,14 +692,23 @@ function TeachersPage({ extTeachers, setExtTeachers, extRentals, setExtRentals, 
           {extTeachers.map(t => {
             const h = extRentals.filter(r => r.teacher_id === t.id).reduce((a, r) => a + Number(r.hours), 0);
             const m = h * t.price_per_hour;
+            const paid = isExtPaid(t.id);
             return <div key={t.id} className="bg-card rounded-xl p-3 border border-brd">
               <div className="flex justify-between items-start">
-                <div>
-                  <div className="text-[13px] font-semibold">{t.name}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[13px] font-semibold truncate">{t.name}</span>
+                    {paid && <Badge color="green">Đã thu</Badge>}
+                  </div>
                   <div className="text-[10px] text-dim">Phòng {t.room} · {fmt(t.price_per_hour)}đ/tiếng</div>
                   <div className="text-[11px] text-warn mt-1 font-semibold">{h} tiếng · {fmt(m)}đ</div>
                 </div>
-                <div className="flex gap-1"><Btn s="sm" v="ghost" onClick={() => { setSelId(t.id); setModal("addRental"); }}>+ Ca</Btn><Btn s="sm" v="danger" onClick={() => delExt(t.id)}>🗑</Btn></div>
+                <div className="flex gap-1 shrink-0 ml-1.5 flex-wrap justify-end">
+                  <Btn s="sm" v={paid?"success":"orange"} onClick={() => { toggleExtPaid(t.id); showToast(paid?"Bỏ đánh dấu":"Đã thu!"); }}>{paid?"💰":"Thu"}</Btn>
+                  <Btn s="sm" v="ghost" onClick={() => copyRentMsg(t, h, m)}>📋</Btn>
+                  <Btn s="sm" v="ghost" onClick={() => { setSelId(t.id); setModal("addRental"); }}>+ Ca</Btn>
+                  <Btn s="sm" v="danger" onClick={() => delExt(t.id)}>🗑</Btn>
+                </div>
               </div>
             </div>;
           })}
@@ -488,14 +719,22 @@ function TeachersPage({ extTeachers, setExtTeachers, extRentals, setExtRentals, 
         <div className="flex flex-col gap-1.5">
           {intTeachers.map(t => {
             const shifts = intShifts.filter(s => s.teacher_id === t.id).length;
+            const paid = isIntPaid(t.id);
             return <div key={t.id} className="bg-card rounded-xl p-3 border border-brd">
               <div className="flex justify-between items-start">
-                <div>
-                  <div className="text-[13px] font-semibold">{t.name}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[13px] font-semibold truncate">{t.name}</span>
+                    {paid && <Badge color="green">Đã trả lương</Badge>}
+                  </div>
                   <div className="text-[10px] text-dim">{t.subject} · {fmt(t.pay_per_shift)}đ/ca</div>
                   <div className="text-[11px] text-accent-soft mt-1 font-semibold">{shifts} ca · {fmt(shifts*t.pay_per_shift)}đ</div>
                 </div>
-                <div className="flex gap-1"><Btn s="sm" v="ghost" onClick={() => { setSelId(t.id); setModal("addShift"); }}>+ Ca</Btn><Btn s="sm" v="danger" onClick={() => delInt(t.id)}>🗑</Btn></div>
+                <div className="flex gap-1 shrink-0 ml-1.5 flex-wrap justify-end">
+                  <Btn s="sm" v={paid?"success":"orange"} onClick={() => { toggleIntPaid(t.id); showToast(paid?"Bỏ đánh dấu":"Đã trả lương!"); }}>{paid?"✓":"Trả"}</Btn>
+                  <Btn s="sm" v="ghost" onClick={() => { setSelId(t.id); setModal("addShift"); }}>+ Ca</Btn>
+                  <Btn s="sm" v="danger" onClick={() => delInt(t.id)}>🗑</Btn>
+                </div>
               </div>
             </div>;
           })}
@@ -527,9 +766,7 @@ function TeachersPage({ extTeachers, setExtTeachers, extRentals, setExtRentals, 
   </div>;
 }
 
-/* ══════════════════════════════════════════════════════════ */
-/* FINANCE */
-/* ══════════════════════════════════════════════════════════ */
+/* ══════════════════════ FINANCE ══════════════════════ */
 function FinancePage({ students, expenses, setExpenses, month, setMonth, monthLabel, rev, countSessions, isPaid, exportCSV, showToast }) {
   const [modal, setModal] = useState(false);
   const [expForm, setExpForm] = useState({ name:"", amount:0, category:"other" });
@@ -559,7 +796,7 @@ function FinancePage({ students, expenses, setExpenses, month, setMonth, monthLa
     </div>
 
     <div className="grid grid-cols-2 gap-2 mb-4">
-      {[{l:"Học phí",v:`${fmt(rev.tuition/1000)}k`,c:"border-l-ok text-ok"},{l:"Thuê phòng",v:`${fmt(rev.rental/1000)}k`,c:"border-l-warn text-warn"},{l:"Tổng chi",v:`${fmt(rev.totalExp/1000)}k`,c:"border-l-bad text-bad",sub:`Lương GV: ${fmt(rev.teacherPay/1000)}k`},{l:"Lợi nhuận",v:`${fmt(rev.net/1000)}k`,c:`border-l-${rev.net>=0?"ok":"bad"} ${rev.net>=0?"text-ok":"text-bad"}`}].map((s,i) =>
+      {[{l:"Học phí",v:`${fmt(rev.tuition/1000)}k`,c:"border-l-ok text-ok"},{l:"Thuê phòng",v:`${fmt(rev.rental/1000)}k`,c:"border-l-warn text-warn"},{l:"Tổng chi",v:`${fmt(rev.totalExp/1000)}k`,c:"border-l-bad text-bad",sub:`Lương GV: ${fmt(rev.teacherPay/1000)}k`},{l:"Lợi nhuận",v:`${fmt(rev.net/1000)}k`,c:`${rev.net>=0?"border-l-ok text-ok":"border-l-bad text-bad"}`}].map((s,i) =>
         <div key={i} className={`bg-card-alt rounded-xl p-3 border-l-[3px] ${s.c}`}>
           <div className="text-[10px] text-dim font-medium uppercase tracking-wider mb-1">{s.l}</div>
           <div className="text-xl font-extrabold">{s.v}</div>
