@@ -1,11 +1,13 @@
-@import url("https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600;700;800&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Nunito:wght@700;800;900&display=swap");
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 * { -webkit-tap-highlight-color: transparent; }
-body { background: #0c0e14; color: #eaedf3; }
+body { background: #F6F3EC; color: #1E3243; }
 ::-webkit-scrollbar { width: 3px; height: 3px; }
-::-webkit-scrollbar-thumb { background: #252940; border-radius: 4px; }
+::-webkit-scrollbar-thumb { background: #E6E0D4; border-radius: 4px; }
+input[type="date"], input[type="month"] { color-scheme: light; }
 @keyframes fadeIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
 .fade-in { animation: fadeIn .2s ease-out; }
+@media (prefers-reduced-motion: reduce) { .fade-in { animation: none; } }

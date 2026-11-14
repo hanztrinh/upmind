@@ -1,15 +1,29 @@
 "use client";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { supabase } from "../lib/supabase";
 
 const SUBJECTS = ["Toán 6","Toán 7","Toán 8","Toán 9","Toán 10","Toán 11","Toán 12","Lý 10","Lý 11","Lý 12","Hoá 10","Hoá 11","Hoá 12","KHTN 6","KHTN 7","KHTN 8","KHTN 9"];
 const ROOMS = ["Omega","Delta","Sigma"];
 const EXP_CATS = [{value:"rent",label:"Thuê mặt bằng"},{value:"salary",label:"Lương GV"},{value:"utilities",label:"Điện/nước/net"},{value:"marketing",label:"Marketing"},{value:"supplies",label:"Vật tư"},{value:"other",label:"Khác"}];
 const fmt = (n) => n?.toLocaleString("vi-VN") ?? "0";
-const today = () => new Date().toISOString().slice(0, 10);
-const monthKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`; };
+const pad = (n) => String(n).padStart(2, "0");
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; // theo giờ máy, không lệch múi giờ
+const parseYmd = (str) => { const [y, m, d] = str.split("-").map(Number); return new Date(y, m - 1, d); };
+const today = () => ymd(new Date());
+const monthKey = () => today().slice(0, 7);
 const daysIn = (m) => { const [y, mo] = m.split("-").map(Number); return new Date(y, mo, 0).getDate(); };
 const monthLabelOf = (m) => { const [y, mo] = m.split("-"); return `T${parseInt(mo)}/${y}`; };
+const shiftMonth = (m, n) => { const [y, mo] = m.split("-").map(Number); return ymd(new Date(y, mo - 1 + n, 1)).slice(0, 7); };
+const addDays = (str, n) => { const d = parseYmd(str); d.setDate(d.getDate() + n); return ymd(d); };
+const weekStartOf = (str) => addDays(str, -((parseYmd(str).getDay() + 6) % 7)); // thứ Hai của tuần
+const dowOf = (str) => ["CN","T2","T3","T4","T5","T6","T7"][parseYmd(str).getDay()];
+const dm = (str) => { const [, m, d] = str.split("-"); return `${parseInt(d)}/${parseInt(m)}`; };
+// Các tuần (T2–CN) có ngày nằm trong tháng
+const weeksOfMonth = (m) => {
+  const last = `${m}-${pad(daysIn(m))}`; const out = [];
+  for (let w = weekStartOf(`${m}-01`); w <= last; w = addDays(w, 7)) out.push({ start: w, end: addDays(w, 6) });
+  return out;
+};
 
 // Quy tắc lên lớp: trả về { type, to?/options? }
 const promoteNext = (subject) => {
@@ -24,28 +38,28 @@ const promoteNext = (subject) => {
 
 /* ── UI components ── */
 function Badge({ children, color }) {
-  const colors = { green:"bg-ok/20 text-ok", red:"bg-bad/20 text-bad", dim:"bg-dim/20 text-dim", orange:"bg-warn/20 text-warn", accent:"bg-accent/20 text-accent" };
+  const colors = { green:"bg-ok/15 text-ok", red:"bg-bad/15 text-bad", dim:"bg-dim/15 text-dim", orange:"bg-brand/20 text-warn", accent:"bg-accent/10 text-accent" };
   return <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${colors[color]||colors.accent}`}>{children}</span>;
 }
 
 function Btn({ children, v="primary", s="md", onClick, disabled, className="" }) {
   const base = "inline-flex items-center gap-1 rounded-lg font-medium transition-all whitespace-nowrap";
   const sz = { sm:"px-2.5 py-1 text-[11px]", md:"px-3.5 py-2 text-xs", lg:"px-5 py-2.5 text-sm" };
-  const vr = { primary:"bg-accent text-white", ghost:"bg-transparent text-dim border border-brd", danger:"bg-bad/15 text-bad", success:"bg-ok/15 text-ok", orange:"bg-warn/15 text-warn" };
+  const vr = { primary:"bg-accent text-white", ghost:"bg-card text-accent border border-brd", danger:"bg-bad/10 text-bad", success:"bg-ok/15 text-ok", orange:"bg-brand/20 text-warn" };
   return <button onClick={onClick} disabled={disabled} className={`${base} ${sz[s]} ${vr[v]} ${disabled?"opacity-40 cursor-not-allowed":"cursor-pointer"} ${className}`}>{children}</button>;
 }
 
 function Inp({ label, ...p }) {
   return <div className="mb-2.5">
     {label && <label className="block text-[11px] text-dim font-medium mb-1">{label}</label>}
-    <input className="w-full px-3 py-2.5 bg-inp border border-brd rounded-lg text-white text-sm outline-none focus:border-accent transition-colors" {...p} />
+    <input className="w-full px-3 py-2.5 bg-inp border border-brd rounded-lg text-ink text-sm outline-none focus:border-accent transition-colors" {...p} />
   </div>;
 }
 
 function Sel({ label, options, ...p }) {
   return <div className="mb-2.5">
     {label && <label className="block text-[11px] text-dim font-medium mb-1">{label}</label>}
-    <select className="w-full px-3 py-2.5 bg-inp border border-brd rounded-lg text-white text-sm outline-none" {...p}>
+    <select className="w-full px-3 py-2.5 bg-inp border border-brd rounded-lg text-ink text-sm outline-none" {...p}>
       {options.map(o => <option key={typeof o==="string"?o:o.value} value={typeof o==="string"?o:o.value}>{typeof o==="string"?o:o.label}</option>)}
     </select>
   </div>;
@@ -54,12 +68,12 @@ function Sel({ label, options, ...p }) {
 function Modal({ open, onClose, title, children }) {
   if (!open) return null;
   return <div className="fixed inset-0 z-[999] flex items-end justify-center fade-in">
-    <div className="absolute inset-0 bg-black/65" onClick={onClose} />
+    <div className="absolute inset-0 bg-ink/55" onClick={onClose} />
     <div className="relative bg-card rounded-t-2xl p-4 w-full max-w-md max-h-[85vh] overflow-y-auto border border-brd" style={{paddingBottom:"calc(80px + env(safe-area-inset-bottom))"}}>
       <div className="w-9 h-1 rounded bg-brd mx-auto mb-3" />
       <div className="flex justify-between items-center mb-3.5">
-        <h3 className="text-[15px] font-bold">{title}</h3>
-        <button onClick={onClose} className="text-dim text-lg cursor-pointer">✕</button>
+        <h3 className="font-brand text-[17px] font-extrabold truncate">{title}</h3>
+        <button aria-label="Đóng" onClick={onClose} className="w-8 h-8 shrink-0 text-dim text-lg cursor-pointer">✕</button>
       </div>
       {children}
     </div>
@@ -68,7 +82,7 @@ function Modal({ open, onClose, title, children }) {
 
 function Toast({ msg }) {
   if (!msg) return null;
-  return <div className="fixed bottom-20 left-1/2 -translate-x-1/2 bg-ok text-bg px-5 py-2 rounded-full text-xs font-semibold z-[1000] shadow-lg fade-in">{msg}</div>;
+  return <div className="fixed bottom-20 left-1/2 -translate-x-1/2 bg-accent text-white px-5 py-2 rounded-full text-xs font-semibold z-[1000] shadow-lg fade-in">{msg}</div>;
 }
 
 /* ══════════════════════ MAIN APP ══════════════════════ */
@@ -84,7 +98,9 @@ export default function App() {
   const [extRentals, setExtRentals] = useState([]);
   const [extPayments, setExtPayments] = useState([]);
   const [intTeachers, setIntTeachers] = useState([]);
-  const [intShifts, setIntShifts] = useState([]);
+  const [intShiftsAll, setIntShiftsAll] = useState([]);       // ca dạy của mọi tuần chạm vào tháng đang xem
+  const [intWeekPayments, setIntWeekPayments] = useState([]);
+  const reqRef = useRef(0);
   const [intPayments, setIntPayments] = useState([]);
   const [expenses, setExpenses] = useState([]);
 
@@ -96,7 +112,10 @@ export default function App() {
   const loadAll = useCallback(async () => {
     const startDate = `${month}-01`;
     const endDate = `${month}-${String(daysIn(month)).padStart(2, "0")}`;
-    const [sRes, aRes, pRes, etRes, erRes, epRes, itRes, isRes, ipRes, exRes] = await Promise.all([
+    const req = ++reqRef.current;
+    const wks = weeksOfMonth(month);
+    const wkStart = wks[0].start, wkEnd = wks[wks.length - 1].end;
+    const [sRes, aRes, pRes, etRes, erRes, epRes, itRes, isRes, ipRes, exRes, iwRes] = await Promise.all([
       supabase.from("students").select("*").order("name"),
       supabase.from("attendance").select("*").gte("date", startDate).lte("date", endDate),
       supabase.from("payments").select("*").eq("month", month),
@@ -104,10 +123,12 @@ export default function App() {
       supabase.from("ext_rentals").select("*").gte("date", startDate).lte("date", endDate),
       supabase.from("ext_payments").select("*").eq("month", month),
       supabase.from("int_teachers").select("*").order("name"),
-      supabase.from("int_shifts").select("*").gte("date", startDate).lte("date", endDate),
+      supabase.from("int_shifts").select("*").gte("date", wkStart).lte("date", wkEnd),
       supabase.from("int_payments").select("*").eq("month", month),
       supabase.from("expenses").select("*").eq("month", month),
+      supabase.from("int_week_payments").select("*").gte("week_start", wkStart).lte("week_start", wkEnd),
     ]);
+    if (req !== reqRef.current) return; // đã chuyển sang tháng khác trong lúc tải
     setStudents(sRes.data || []);
     setAttendance(aRes.data || []);
     setPayments(pRes.data || []);
@@ -115,13 +136,17 @@ export default function App() {
     setExtRentals(erRes.data || []);
     setExtPayments(epRes.data || []);
     setIntTeachers(itRes.data || []);
-    setIntShifts(isRes.data || []);
+    setIntShiftsAll(isRes.data || []);
+    setIntWeekPayments(iwRes.data || []);
     setIntPayments(ipRes.data || []);
     setExpenses(exRes.data || []);
     setLoaded(true);
   }, [month]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
+
+  // Ca dạy thuộc đúng tháng đang xem (dùng cho tổng ca, lương tháng, thu chi)
+  const intShifts = useMemo(() => intShiftsAll.filter(x => x.date.startsWith(month)), [intShiftsAll, month]);
 
   // HS đang học (ẩn tốt nghiệp)
   const activeStudents = useMemo(() => students.filter(s => s.status !== "graduated"), [students]);
@@ -185,6 +210,23 @@ export default function App() {
     }
   };
 
+  /* ── Payments: GV nội bộ trả theo tuần (weekStart = thứ Hai) ── */
+  const isWeekPaid = (tid, ws) => intWeekPayments.find(p => p.teacher_id === tid && p.week_start === ws)?.paid || false;
+  const toggleWeekPaid = async (tid, ws) => {
+    const ex = intWeekPayments.find(p => p.teacher_id === tid && p.week_start === ws);
+    if (ex) {
+      const { error } = await supabase.from("int_week_payments").update({ paid: !ex.paid }).eq("id", ex.id);
+      if (error) return showToast("Không lưu được, thử lại nhé");
+      setIntWeekPayments(prev => prev.map(p => p.id === ex.id ? { ...p, paid: !ex.paid } : p));
+      showToast(ex.paid ? "Bỏ đánh dấu" : "Đã trả lương tuần!");
+    } else {
+      const { data } = await supabase.from("int_week_payments").insert({ teacher_id: tid, week_start: ws, paid: true }).select().single();
+      if (!data) return showToast("Không lưu được, thử lại nhé");
+      setIntWeekPayments(prev => [...prev, data]);
+      showToast("Đã trả lương tuần!");
+    }
+  };
+
   /* ── Copy messages ── */
   const copyMsg = (s) => {
     const sessions = countSessions(s.id);
@@ -213,15 +255,23 @@ export default function App() {
       const sessions = countSessions(s.id);
       csv += `${sessions},${sessions*s.price},"${isPaid(s.id)?"Đã thu":"Chưa thu"}"\n`;
     });
-    csv += "\n\nGV thuê phòng\nTên,Phòng,Đơn giá/tiếng,Tổng tiếng,Thành tiền,Thanh toán\n";
+    const byDate = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
+    csv += "\n\nGV thuê phòng\nTên,Phòng,Đơn giá/tiếng,Tổng tiếng,Thành tiền,Thanh toán,Các ngày thuê\n";
     extTeachers.forEach(t => {
-      const h = extRentals.filter(r => r.teacher_id === t.id).reduce((a, r) => a + Number(r.hours), 0);
-      csv += `"${t.name}","${t.room}",${t.price_per_hour},${h},${h*t.price_per_hour},"${isExtPaid(t.id)?"Đã thu":"Chưa thu"}"\n`;
+      const rs = extRentals.filter(r => r.teacher_id === t.id).sort(byDate);
+      const h = rs.reduce((a, r) => a + Number(r.hours), 0);
+      csv += `"${t.name}","${t.room}",${t.price_per_hour},${h},${h*t.price_per_hour},"${isExtPaid(t.id)?"Đã thu":"Chưa thu"}","${rs.map(r => `${dm(r.date)} (${Number(r.hours)}h)`).join("; ")}"\n`;
     });
-    csv += "\n\nGV nội bộ\nTên,Môn,Lương/ca,Số ca,Thành tiền,Thanh toán\n";
+    csv += "\n\nGV nội bộ\nTên,Môn,Lương/ca,Số ca,Thành tiền,Chu kỳ lương,Thanh toán,Các ngày dạy\n";
+    const wks = weeksOfMonth(month);
     intTeachers.forEach(t => {
-      const shifts = intShifts.filter(s => s.teacher_id === t.id).length;
-      csv += `"${t.name}","${t.subject}",${t.pay_per_shift},${shifts},${shifts*t.pay_per_shift},"${isIntPaid(t.id)?"Đã trả":"Chưa trả"}"\n`;
+      const ss = intShifts.filter(x => x.teacher_id === t.id).sort(byDate);
+      let pay = isIntPaid(t.id) ? "Đã trả" : "Chưa trả";
+      if (t.pay_cycle === "week") {
+        const act = wks.filter(w => intShiftsAll.some(x => x.teacher_id === t.id && x.date >= w.start && x.date <= w.end));
+        pay = `${act.filter(w => isWeekPaid(t.id, w.start)).length}/${act.length} tuần đã trả`;
+      }
+      csv += `"${t.name}","${t.subject}",${t.pay_per_shift},${ss.length},${ss.length*t.pay_per_shift},"${t.pay_cycle==="week"?"Tuần":"Tháng"}","${pay}","${ss.map(x => dm(x.date)).join("; ")}"\n`;
     });
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -241,21 +291,39 @@ export default function App() {
 
   if (!loaded) return <div className="flex items-center justify-center h-screen text-accent text-sm">Đang tải...</div>;
 
-  const props = { students, activeStudents, gradStudents, setStudents, attendance, month, setMonth, dim, monthLabel, selMon, getAtt, setAtt, countSessions, isPaid, togglePaid, isExtPaid, toggleExtPaid, isIntPaid, toggleIntPaid, copyMsg, copyRentMsg, exportCSV, rev, showToast, loadAll, extTeachers, setExtTeachers, extRentals, setExtRentals, intTeachers, setIntTeachers, intShifts, setIntShifts, expenses, setExpenses };
+  const props = { students, activeStudents, gradStudents, setStudents, attendance, month, setMonth, dim, monthLabel, selMon, getAtt, setAtt, countSessions, isPaid, togglePaid, isExtPaid, toggleExtPaid, isIntPaid, toggleIntPaid, copyMsg, copyRentMsg, exportCSV, rev, showToast, loadAll, extTeachers, setExtTeachers, extRentals, setExtRentals, intTeachers, setIntTeachers, intShifts, intShiftsAll, setIntShiftsAll, isWeekPaid, toggleWeekPaid, expenses, setExpenses };
 
-  return <div className="min-h-screen pb-[68px]">
+  const NAV = [
+    { k: "attendance", l: "Điểm danh", d: <><path d="M9 11l3 3 8-8" /><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9" /></> },
+    { k: "students", l: "Học sinh", d: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8" /><path d="M18 14.5a6.5 6.5 0 0 1 3.5 5.5" /></> },
+    { k: "teachers", l: "Giáo viên", d: <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8" /><path d="M12 16v4" /><path d="M7 9h6" /><path d="M7 12h3" /></> },
+    { k: "finance", l: "Thu chi", d: <><rect x="3" y="6" width="18" height="13" rx="2" /><path d="M3 10h18" /><path d="M16 15h2" /></> },
+  ];
+
+  return <div className="min-h-screen pb-[72px]">
+    <header className="sticky top-0 z-40 bg-accent text-white shadow-sm" style={{ paddingTop: "env(safe-area-inset-top)" }}>
+      <div className="max-w-lg mx-auto flex items-center justify-between px-3.5 py-2">
+        <div className="flex items-center gap-2">
+          <img src="/logo.svg" alt="" className="w-9 h-9" />
+          <span className="font-brand text-[20px] font-black text-brand tracking-tight">UpMind</span>
+        </div>
+        <MonthNav month={month} setMonth={setMonth} onDark picker />
+      </div>
+    </header>
     <Toast msg={toast} />
     {tab === "attendance" && <AttendancePage {...props} />}
     {tab === "students" && <StudentsPage {...props} />}
     {tab === "teachers" && <TeachersPage {...props} />}
     {tab === "finance" && <FinancePage {...props} />}
     <nav className="fixed bottom-0 left-0 right-0 bg-card border-t border-brd flex z-50" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
-      {[{k:"attendance",l:"Điểm danh",i:"✓"},{k:"students",l:"Học sinh",i:"👥"},{k:"teachers",l:"Giáo viên",i:"🏫"},{k:"finance",l:"Thu chi",i:"💰"}].map(n =>
-        <button key={n.k} onClick={() => setTab(n.k)} className={`flex-1 py-2 flex flex-col items-center gap-0.5 cursor-pointer transition-colors ${tab===n.k?"text-accent":"text-dim"}`}>
-          <span className="text-base">{n.i}</span>
-          <span className={`text-[9px] ${tab===n.k?"font-bold":"font-normal"}`}>{n.l}</span>
-        </button>
-      )}
+      {NAV.map(n => {
+        const on = tab === n.k;
+        return <button key={n.k} onClick={() => setTab(n.k)} aria-current={on ? "page" : undefined} className={`relative flex-1 pt-2.5 pb-2 flex flex-col items-center gap-0.5 cursor-pointer transition-colors ${on ? "text-accent" : "text-dim"}`}>
+          {on && <span className="absolute top-0 h-[3px] w-10 rounded-b bg-brand" />}
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={on ? 2.2 : 1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{n.d}</svg>
+          <span className={`text-[10px] ${on ? "font-bold" : "font-medium"}`}>{n.l}</span>
+        </button>;
+      })}
     </nav>
   </div>;
 }
@@ -278,8 +346,7 @@ function AttendancePage({ activeStudents, students, attendance, month, setMonth,
 
   return <div className="p-3.5 max-w-lg mx-auto fade-in">
     <div className="flex justify-between items-center mb-3">
-      <h2 className="text-[17px] font-extrabold">Điểm danh</h2>
-      <input type="month" value={month} onChange={e => setMonth(e.target.value)} className="bg-inp border border-brd rounded-lg px-2 py-1.5 text-white text-[11px] outline-none" />
+      <h2 className="font-brand text-[19px] font-extrabold">Điểm danh</h2>
     </div>
     <div className="flex gap-1 p-0.5 bg-inp rounded-lg mb-3">
       {[{k:"today",l:"Hôm nay"},{k:"history",l:"Lịch sử"}].map(t =>
@@ -323,7 +390,7 @@ function AttendancePage({ activeStudents, students, attendance, month, setMonth,
         <div className="flex flex-col gap-1.5">
           {activeDays.map(date => {
             const dn = parseInt(date.split("-")[2]);
-            const dow = ["CN","T2","T3","T4","T5","T6","T7"][new Date(date).getDay()];
+            const dow = dowOf(date);
             return <div key={date} className="bg-card rounded-xl p-3 border border-brd">
               <div className="text-xs font-bold mb-1.5 text-accent-soft">{dow}, {dn}/{month.split("-")[1]}</div>
               {histF.map(s => {
@@ -379,7 +446,7 @@ function StudentDetail({ student, onClose }) {
 
     <div className="flex justify-between items-center mb-2">
       <h4 className="text-xs font-bold">Lịch điểm danh</h4>
-      <input type="month" value={m} onChange={e => setM(e.target.value)} className="bg-inp border border-brd rounded-lg px-2 py-1 text-white text-[11px] outline-none" />
+      <input type="month" value={m} onChange={e => setM(e.target.value)} className="bg-inp border border-brd rounded-lg px-2 py-1 text-ink text-[11px] outline-none" />
     </div>
 
     {loading ? <div className="text-center py-6 text-dim text-xs">Đang tải...</div> : <>
@@ -468,18 +535,18 @@ function PromotionModal({ open, onClose, activeStudents, loadAll, showToast }) {
     <div className="flex flex-col gap-1.5 mb-4">
       {items.map(i =>
         <div key={i.id} className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border ${i.checked ? "bg-card border-accent/40" : "bg-inp border-brd opacity-60"}`}>
-          <input type="checkbox" checked={i.checked} onChange={() => toggleItem(i.id)} className="w-4 h-4 accent-[#7c6ef0] shrink-0 cursor-pointer" />
+          <input type="checkbox" checked={i.checked} onChange={() => toggleItem(i.id)} className="w-4 h-4 accent-[#2B465C] shrink-0 cursor-pointer" />
           <div className="min-w-0 flex-1">
             <div className="text-xs font-medium truncate">{i.name}</div>
             <div className="text-[10px] text-dim flex items-center gap-1 flex-wrap">
               <span>{i.from}</span><span>→</span>
               {i.type === "graduate" ? <span className="text-warn font-semibold">🎓 Tốt nghiệp</span> :
                i.type === "choice" ?
-                <select value={i.to} onChange={e => setTo(i.id, e.target.value)} className="bg-inp border border-brd rounded px-1 py-0.5 text-white text-[10px] outline-none">
+                <select value={i.to} onChange={e => setTo(i.id, e.target.value)} className="bg-inp border border-brd rounded px-1 py-0.5 text-ink text-[10px] outline-none">
                   {i.options.map(o => <option key={o} value={o}>{o}</option>)}
                 </select> :
                i.type === "manual" ?
-                <select value={i.to} onChange={e => setTo(i.id, e.target.value)} className="bg-inp border border-brd rounded px-1 py-0.5 text-white text-[10px] outline-none">
+                <select value={i.to} onChange={e => setTo(i.id, e.target.value)} className="bg-inp border border-brd rounded px-1 py-0.5 text-ink text-[10px] outline-none">
                   {SUBJECTS.map(o => <option key={o} value={o}>{o}</option>)}
                 </select> :
                 <span className="text-ok font-semibold">{i.to}</span>}
@@ -556,7 +623,7 @@ function StudentsPage({ activeStudents, gradStudents, setStudents, month, monthL
   return <div className="p-3.5 max-w-lg mx-auto fade-in">
     <div className="flex justify-between items-center mb-3 flex-wrap gap-1.5">
       <div>
-        <h2 className="text-[17px] font-extrabold">Học sinh</h2>
+        <h2 className="font-brand text-[19px] font-extrabold">Học sinh</h2>
         <p className="text-[10px] text-dim">{activeStudents.length} HS · {monthLabel}</p>
       </div>
       <div className="flex gap-1.5">
@@ -576,7 +643,7 @@ function StudentsPage({ activeStudents, gradStudents, setStudents, month, monthL
     </div>
 
     <div className="relative mb-2.5">
-      <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Tìm học sinh..." className="w-full py-2.5 pl-8 pr-3 bg-inp border border-brd rounded-lg text-white text-sm outline-none" />
+      <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Tìm học sinh..." className="w-full py-2.5 pl-8 pr-3 bg-inp border border-brd rounded-lg text-ink text-sm outline-none" />
       <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-dim text-sm">🔍</span>
     </div>
 
@@ -628,7 +695,7 @@ function StudentsPage({ activeStudents, gradStudents, setStudents, month, monthL
     <Modal open={modal==="bulk"} onClose={() => setModal(null)} title="Nhập danh sách">
       <p className="text-[11px] text-dim mb-1.5">Mỗi dòng 1 HS: <b>Tên, Môn, Giá</b></p>
       <p className="text-[10px] text-dim mb-2.5">VD: Nguyễn Văn A, Toán 10, 110000</p>
-      <textarea value={bulk} onChange={e => setBulk(e.target.value)} rows={6} placeholder={"Nguyễn Văn A, Toán 10, 110000\nTrần Thị B, Lý 11, 110000"} className="w-full p-2.5 bg-inp border border-brd rounded-lg text-white text-xs outline-none resize-y" />
+      <textarea value={bulk} onChange={e => setBulk(e.target.value)} rows={6} placeholder={"Nguyễn Văn A, Toán 10, 110000\nTrần Thị B, Lý 11, 110000"} className="w-full p-2.5 bg-inp border border-brd rounded-lg text-ink text-xs outline-none resize-y" />
       <Btn onClick={bulkAdd} className="w-full justify-center mt-1.5">Nhập {bulk.split("\n").filter(l=>l.trim()).length} HS</Btn>
     </Modal>
 
@@ -638,129 +705,377 @@ function StudentsPage({ activeStudents, gradStudents, setStudents, month, monthL
   </div>;
 }
 
+/* ══════════════════════ LỊCH THÁNG + CHỌN THÁNG (dùng chung) ══════════════════════ */
+function MonthNav({ month, setMonth, onDark, picker }) {
+  const btn = `w-9 h-9 flex items-center justify-center rounded-lg text-lg font-bold cursor-pointer transition-colors ${onDark ? "text-white/85 active:bg-white/15" : "text-accent bg-inp border border-brd"}`;
+  return <div className="flex items-center gap-1">
+    <button aria-label="Tháng trước" onClick={() => setMonth(shiftMonth(month, -1))} className={btn}>‹</button>
+    <div className={`relative min-w-[74px] text-center text-[13px] font-bold ${onDark ? "text-white" : "text-ink"}`}>
+      {monthLabelOf(month)}
+      {picker && <input type="month" aria-label="Chọn tháng" value={month}
+        onChange={e => e.target.value && setMonth(e.target.value)}
+        onClick={e => { try { e.target.showPicker?.(); } catch {} }}
+        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />}
+    </div>
+    <button aria-label="Tháng sau" onClick={() => setMonth(shiftMonth(month, 1))} className={btn}>›</button>
+  </div>;
+}
+
+function MonthCalendar({ month, marks }) {
+  const offset = (parseYmd(`${month}-01`).getDay() + 6) % 7; // T2 đầu tuần
+  const cells = [];
+  for (let i = 0; i < offset; i++) cells.push(null);
+  for (let d = 1; d <= daysIn(month); d++) cells.push(d);
+  return <>
+    <div className="grid grid-cols-7 gap-1 mb-1">
+      {["T2","T3","T4","T5","T6","T7","CN"].map(d => <div key={d} className="text-center text-[9px] text-dim font-semibold py-1">{d}</div>)}
+    </div>
+    <div className="grid grid-cols-7 gap-1 mb-4">
+      {cells.map((d, i) => {
+        if (d === null) return <div key={`e${i}`} />;
+        const mk = marks[`${month}-${pad(d)}`];
+        return <div key={d} className={`aspect-square flex flex-col items-center justify-center rounded-lg text-[11px] font-medium border ${mk ? mk.cls : "bg-inp text-dim border-brd"}`}>
+          <span>{d}</span>
+          {mk?.label && <span className="text-[8px] leading-none font-bold mt-0.5">{mk.label}</span>}
+        </div>;
+      })}
+    </div>
+  </>;
+}
+
+/* ══════════════════════ CHI TIẾT GV THUÊ PHÒNG ══════════════════════ */
+function ExtDetail({ t, rentals, month, setMonth, paid, onTogglePaid, onCopy, onAdd, onEdit, onDelete, onDelRental, onClose }) {
+  const hours = rentals.reduce((a, r) => a + Number(r.hours), 0);
+  const total = hours * t.price_per_hour;
+  const marks = {};
+  rentals.forEach(r => {
+    const h = (marks[r.date]?.h || 0) + Number(r.hours);
+    marks[r.date] = { h, label: `${h}h`, cls: "bg-brand/20 text-warn border-brand/50" };
+  });
+  return <Modal open={true} onClose={onClose} title={t.name}>
+    <div className="flex justify-between items-center mb-3">
+      <div className="text-[11px] text-dim">Phòng {t.room} · {fmt(t.price_per_hour)}đ/tiếng</div>
+      <Btn s="sm" v="ghost" onClick={onEdit}>✏️ Sửa</Btn>
+    </div>
+
+    <div className="flex justify-between items-center mb-2">
+      <h4 className="text-xs font-bold">Các buổi thuê phòng</h4>
+      <MonthNav month={month} setMonth={setMonth} />
+    </div>
+    <div className="flex gap-1.5 mb-2 flex-wrap">
+      <Badge color="orange">{rentals.length} buổi · {hours} tiếng</Badge>
+      <Badge color="accent">{fmt(total)}đ</Badge>
+      <Badge color={paid ? "green" : "red"}>{paid ? "Đã thu" : "Chưa thu"}</Badge>
+    </div>
+
+    <MonthCalendar month={month} marks={marks} />
+
+    {rentals.length === 0 ? <div className="text-center py-4 text-dim text-[11px] mb-3">Chưa có buổi thuê nào trong {monthLabelOf(month)}</div> :
+      <div className="flex flex-col gap-1 mb-4">
+        {rentals.map(r =>
+          <div key={r.id} className="flex justify-between items-center px-2.5 py-2 bg-inp rounded-lg text-xs">
+            <span className="font-medium">{dowOf(r.date)}, {dm(r.date)}</span>
+            <div className="flex items-center gap-2">
+              <span className="text-dim">{Number(r.hours)} tiếng</span>
+              <span className="font-semibold text-warn">{fmt(Number(r.hours) * t.price_per_hour)}đ</span>
+              <button aria-label="Xóa buổi thuê" onClick={() => onDelRental(r)} className="w-7 h-7 rounded-md bg-bad/10 text-bad cursor-pointer">×</button>
+            </div>
+          </div>
+        )}
+      </div>}
+
+    <div className="flex gap-1.5 flex-wrap mb-4">
+      <Btn onClick={onAdd}>+ Thêm buổi thuê</Btn>
+      <Btn v={paid ? "success" : "orange"} onClick={onTogglePaid}>{paid ? "✓ Đã thu tiền" : "Đánh dấu đã thu"}</Btn>
+      <Btn v="ghost" onClick={onCopy}>📋 Copy tin nhắn</Btn>
+    </div>
+    <button onClick={onDelete} className="text-[11px] text-bad underline underline-offset-2 cursor-pointer">Xóa giáo viên này</button>
+  </Modal>;
+}
+
+/* ══════════════════════ CHI TIẾT GV NỘI BỘ ══════════════════════ */
+function IntDetail({ t, shifts, weekRows, month, setMonth, paid, onTogglePaid, onToggleWeek, onAdd, onEdit, onDelete, onDelShift, onClose }) {
+  const weekly = t.pay_cycle === "week";
+  const marks = {};
+  shifts.forEach(s => { marks[s.date] = { cls: "bg-accent/15 text-accent border-accent/40", label: "ca" }; });
+
+  const ShiftRow = ({ s }) =>
+    <div className="flex justify-between items-center px-2.5 py-2 bg-inp rounded-lg text-xs">
+      <div className="min-w-0">
+        <span className="font-medium">{dowOf(s.date)}, {dm(s.date)}</span>
+        {s.note && <span className="text-dim"> · {s.note}</span>}
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        <span className="font-semibold text-accent-soft">{fmt(t.pay_per_shift)}đ</span>
+        <button aria-label="Xóa ca dạy" onClick={() => onDelShift(s)} className="w-7 h-7 rounded-md bg-bad/10 text-bad cursor-pointer">×</button>
+      </div>
+    </div>;
+
+  return <Modal open={true} onClose={onClose} title={t.name}>
+    <div className="flex justify-between items-center mb-3 gap-2">
+      <div className="text-[11px] text-dim flex items-center gap-1.5 flex-wrap">
+        <span>{t.subject} · {fmt(t.pay_per_shift)}đ/ca</span>
+        <Badge color={weekly ? "orange" : "accent"}>{weekly ? "Lương tuần" : "Lương tháng"}</Badge>
+      </div>
+      <Btn s="sm" v="ghost" onClick={onEdit}>✏️ Sửa</Btn>
+    </div>
+
+    <div className="flex justify-between items-center mb-2">
+      <h4 className="text-xs font-bold">Các ca đã dạy</h4>
+      <MonthNav month={month} setMonth={setMonth} />
+    </div>
+    <div className="flex gap-1.5 mb-2 flex-wrap">
+      <Badge color="accent">{shifts.length} ca trong tháng</Badge>
+      <Badge color="accent">{fmt(shifts.length * t.pay_per_shift)}đ</Badge>
+      {!weekly && <Badge color={paid ? "green" : "red"}>{paid ? "Đã trả lương" : "Chưa trả"}</Badge>}
+    </div>
+
+    <MonthCalendar month={month} marks={marks} />
+
+    {weekly ? <>
+      <h4 className="text-xs font-bold mb-2">Trả lương theo tuần</h4>
+      {weekRows.length === 0 ? <div className="text-center py-4 text-dim text-[11px] mb-3">Chưa có ca dạy nào trong các tuần của {monthLabelOf(month)}</div> :
+        <div className="flex flex-col gap-2 mb-4">
+          {weekRows.map(w =>
+            <div key={w.start} className={`rounded-xl border p-2.5 ${w.paid ? "border-ok/40 bg-ok/5" : "border-brd bg-card"}`}>
+              <div className="flex justify-between items-center mb-1.5 gap-2">
+                <div>
+                  <div className="text-xs font-bold">Tuần {dm(w.start)} – {dm(w.end)}</div>
+                  <div className="text-[11px] text-dim">{w.shifts.length} ca · <span className="font-semibold text-ink">{fmt(w.shifts.length * t.pay_per_shift)}đ</span></div>
+                </div>
+                <Btn s="sm" v={w.paid ? "success" : "orange"} onClick={() => onToggleWeek(w)}>{w.paid ? "✓ Đã trả" : "Trả lương"}</Btn>
+              </div>
+              <div className="flex flex-col gap-1">{w.shifts.map(s => <ShiftRow key={s.id} s={s} />)}</div>
+            </div>
+          )}
+        </div>}
+      <p className="text-[9px] text-dim mb-3">* Tuần tính từ thứ Hai đến Chủ nhật. Tuần vắt qua 2 tháng hiện ở cả 2 tháng và chỉ cần đánh dấu một lần.</p>
+    </> : (
+      shifts.length === 0 ? <div className="text-center py-4 text-dim text-[11px] mb-3">Chưa có ca dạy nào trong {monthLabelOf(month)}</div> :
+        <div className="flex flex-col gap-1 mb-4">{shifts.map(s => <ShiftRow key={s.id} s={s} />)}</div>
+    )}
+
+    <div className="flex gap-1.5 flex-wrap mb-4">
+      <Btn onClick={onAdd}>+ Chấm ca dạy</Btn>
+      {!weekly && <Btn v={paid ? "success" : "orange"} onClick={onTogglePaid}>{paid ? "✓ Đã trả lương" : "Đánh dấu đã trả"}</Btn>}
+    </div>
+    <button onClick={onDelete} className="text-[11px] text-bad underline underline-offset-2 cursor-pointer">Xóa giáo viên này</button>
+  </Modal>;
+}
+
 /* ══════════════════════ TEACHERS ══════════════════════ */
-function TeachersPage({ extTeachers, setExtTeachers, extRentals, setExtRentals, intTeachers, setIntTeachers, intShifts, setIntShifts, month, monthLabel, showToast, isExtPaid, toggleExtPaid, isIntPaid, toggleIntPaid, copyRentMsg }) {
+function TeachersPage({ extTeachers, setExtTeachers, extRentals, setExtRentals, intTeachers, setIntTeachers, intShifts, intShiftsAll, setIntShiftsAll, month, setMonth, monthLabel, showToast, isExtPaid, toggleExtPaid, isIntPaid, toggleIntPaid, isWeekPaid, toggleWeekPaid, copyRentMsg }) {
   const [sub, setSub] = useState("ext");
-  const [modal, setModal] = useState(null);
+  const [modal, setModal] = useState(null);   // extForm | intForm | addRental | addShift
   const [form, setForm] = useState({});
   const [selId, setSelId] = useState(null);
+  const [detail, setDetail] = useState(null); // { kind: "ext" | "int", id }
   const [shiftDate, setShiftDate] = useState(today());
-  const [rentalHours, setRentalHours] = useState(1.5);
+  const [rentalHours, setRentalHours] = useState(2);
   const [shiftNote, setShiftNote] = useState("");
 
-  const addExt = async () => {
+  const byDate = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
+  const weeks = useMemo(() => weeksOfMonth(month), [month]);
+  const rentalsOf = (tid) => extRentals.filter(r => r.teacher_id === tid).sort(byDate);
+  const shiftsOf = (tid) => intShifts.filter(s => s.teacher_id === tid).sort(byDate);
+  const weekRowsOf = (tid) => weeks.map(w => ({
+    ...w,
+    shifts: intShiftsAll.filter(s => s.teacher_id === tid && s.date >= w.start && s.date <= w.end).sort(byDate),
+    paid: isWeekPaid(tid, w.start),
+  })).filter(w => w.shifts.length > 0);
+  const dayList = (rows) => [...new Set(rows.map(r => parseInt(r.date.slice(8))))].join(", ");
+
+  /* ── GV thuê phòng ── */
+  const saveExt = async () => {
     if (!form.name?.trim()) return;
-    const { data } = await supabase.from("ext_teachers").insert({ name:form.name.trim(), room:form.room||ROOMS[0], price_per_hour:form.pricePerHour||0 }).select().single();
-    if (data) { setExtTeachers(prev => [...prev, data]); showToast("Đã thêm!"); }
+    const row = { name: form.name.trim(), room: form.room || ROOMS[0], price_per_hour: form.pricePerHour || 0 };
+    if (form.id) {
+      const { error } = await supabase.from("ext_teachers").update(row).eq("id", form.id);
+      if (error) return showToast("Không lưu được, thử lại nhé");
+      setExtTeachers(prev => prev.map(t => t.id === form.id ? { ...t, ...row } : t)); showToast("Đã cập nhật!");
+    } else {
+      const { data } = await supabase.from("ext_teachers").insert(row).select().single();
+      if (data) { setExtTeachers(prev => [...prev, data]); showToast("Đã thêm!"); }
+    }
     setModal(null);
   };
-  const delExt = async (id) => { if (!confirm("Xóa?")) return; await supabase.from("ext_teachers").delete().eq("id", id); setExtTeachers(prev => prev.filter(t => t.id !== id)); };
+  const delExt = async (t) => {
+    if (!confirm(`Xóa giáo viên "${t.name}"? Toàn bộ buổi thuê phòng của giáo viên này cũng sẽ bị xóa.`)) return;
+    const { error } = await supabase.from("ext_teachers").delete().eq("id", t.id);
+    if (error) return showToast("Không xóa được, thử lại nhé");
+    setExtTeachers(prev => prev.filter(x => x.id !== t.id)); setDetail(null);
+  };
   const addRental = async () => {
-    const { data } = await supabase.from("ext_rentals").insert({ teacher_id:selId, date:shiftDate, hours:rentalHours }).select().single();
-    if (data) { setExtRentals(prev => [...prev, data]); showToast("Đã thêm ca!"); }
+    if (!(rentalHours > 0)) return showToast("Nhập số tiếng thuê");
+    const { data } = await supabase.from("ext_rentals").insert({ teacher_id: selId, date: shiftDate, hours: rentalHours }).select().single();
+    if (data) { if (data.date.startsWith(month)) setExtRentals(prev => [...prev, data]); showToast("Đã thêm buổi thuê!"); }
+    else showToast("Không lưu được, thử lại nhé");
     setModal(null);
+  };
+  const delRental = async (r) => {
+    if (!confirm(`Xóa buổi thuê ngày ${dm(r.date)} (${Number(r.hours)} tiếng)?`)) return;
+    const { error } = await supabase.from("ext_rentals").delete().eq("id", r.id);
+    if (error) return showToast("Không xóa được, thử lại nhé");
+    setExtRentals(prev => prev.filter(x => x.id !== r.id)); showToast("Đã xóa buổi thuê");
   };
 
-  const addInt = async () => {
+  /* ── GV nội bộ ── */
+  const saveInt = async () => {
     if (!form.name?.trim()) return;
-    const { data } = await supabase.from("int_teachers").insert({ name:form.name.trim(), subject:form.subject||SUBJECTS[0], pay_per_shift:form.payPerShift||0 }).select().single();
-    if (data) { setIntTeachers(prev => [...prev, data]); showToast("Đã thêm!"); }
+    const row = { name: form.name.trim(), subject: form.subject || SUBJECTS[0], pay_per_shift: form.payPerShift || 0, pay_cycle: form.payCycle || "month" };
+    if (form.id) {
+      const { error } = await supabase.from("int_teachers").update(row).eq("id", form.id);
+      if (error) return showToast("Không lưu được, thử lại nhé");
+      setIntTeachers(prev => prev.map(t => t.id === form.id ? { ...t, ...row } : t)); showToast("Đã cập nhật!");
+    } else {
+      const { data } = await supabase.from("int_teachers").insert(row).select().single();
+      if (data) { setIntTeachers(prev => [...prev, data]); showToast("Đã thêm!"); }
+    }
     setModal(null);
   };
-  const delInt = async (id) => { if (!confirm("Xóa?")) return; await supabase.from("int_teachers").delete().eq("id", id); setIntTeachers(prev => prev.filter(t => t.id !== id)); };
+  const delInt = async (t) => {
+    if (!confirm(`Xóa giáo viên "${t.name}"? Toàn bộ ca dạy đã chấm của giáo viên này cũng sẽ bị xóa.`)) return;
+    const { error } = await supabase.from("int_teachers").delete().eq("id", t.id);
+    if (error) return showToast("Không xóa được, thử lại nhé");
+    setIntTeachers(prev => prev.filter(x => x.id !== t.id)); setDetail(null);
+  };
   const addShift = async () => {
-    const { data } = await supabase.from("int_shifts").insert({ teacher_id:selId, date:shiftDate, note:shiftNote }).select().single();
-    if (data) { setIntShifts(prev => [...prev, data]); showToast("Đã chấm ca!"); }
+    const { data, error } = await supabase.from("int_shifts").insert({ teacher_id: selId, date: shiftDate, note: shiftNote.trim() || null }).select().single();
+    if (error?.code === "23505") return showToast(`Ngày ${dm(shiftDate)} đã chấm ca rồi`);
+    if (data) {
+      if (data.date >= weeks[0].start && data.date <= weeks[weeks.length - 1].end) setIntShiftsAll(prev => [...prev, data]);
+      showToast("Đã chấm ca!");
+    } else showToast("Không lưu được, thử lại nhé");
     setShiftNote(""); setModal(null);
   };
+  const delShift = async (s) => {
+    if (!confirm(`Xóa ca dạy ngày ${dm(s.date)}?`)) return;
+    const { error } = await supabase.from("int_shifts").delete().eq("id", s.id);
+    if (error) return showToast("Không xóa được, thử lại nhé");
+    setIntShiftsAll(prev => prev.filter(x => x.id !== s.id)); showToast("Đã xóa ca dạy");
+  };
+
+  const openExtForm = (t) => { setForm(t ? { id: t.id, name: t.name, room: t.room, pricePerHour: t.price_per_hour } : { name: "", room: ROOMS[0], pricePerHour: 0 }); setModal("extForm"); };
+  const openIntForm = (t) => { setForm(t ? { id: t.id, name: t.name, subject: t.subject, payPerShift: t.pay_per_shift, payCycle: t.pay_cycle || "month" } : { name: "", subject: SUBJECTS[0], payPerShift: 0, payCycle: "month" }); setModal("intForm"); };
+  const openAdd = (kind, id) => { setSelId(id); setShiftDate(today().startsWith(month) ? today() : `${month}-01`); setModal(kind); };
+
+  const dExt = detail?.kind === "ext" ? extTeachers.find(t => t.id === detail.id) : null;
+  const dInt = detail?.kind === "int" ? intTeachers.find(t => t.id === detail.id) : null;
+  const subjectOptions = form.subject && !SUBJECTS.includes(form.subject) ? [form.subject, ...SUBJECTS] : SUBJECTS;
+  const roomOptions = form.room && !ROOMS.includes(form.room) ? [form.room, ...ROOMS] : ROOMS;
 
   return <div className="p-3.5 max-w-lg mx-auto fade-in">
     <div className="flex justify-between items-center mb-3">
-      <h2 className="text-[17px] font-extrabold">Giáo viên</h2>
-      <span className="text-[11px] text-dim">{monthLabel}</span>
+      <h2 className="font-brand text-[19px] font-extrabold">Giáo viên</h2>
+      <Btn s="sm" onClick={() => sub === "ext" ? openExtForm(null) : openIntForm(null)}>+ Thêm GV</Btn>
     </div>
-    <div className="flex gap-1 p-0.5 bg-inp rounded-lg mb-3">
+    <div className="flex gap-1 p-0.5 bg-card border border-brd rounded-lg mb-3">
       {[{k:"ext",l:`Thuê phòng (${extTeachers.length})`},{k:"int",l:`Nội bộ (${intTeachers.length})`}].map(t =>
-        <button key={t.k} onClick={() => setSub(t.k)} className={`flex-1 py-1.5 rounded-md text-[11px] cursor-pointer transition-all ${sub===t.k?"bg-accent text-white font-semibold":"text-dim"}`}>{t.l}</button>
+        <button key={t.k} onClick={() => setSub(t.k)} className={`flex-1 py-2 rounded-md text-[12px] cursor-pointer transition-all ${sub===t.k?"bg-accent text-white font-semibold":"text-dim"}`}>{t.l}</button>
       )}
     </div>
 
-    {sub === "ext" ? <>
-      <div className="flex justify-end mb-2.5"><Btn s="sm" onClick={() => { setForm({name:"",room:ROOMS[0],pricePerHour:0}); setModal("addExt"); }}>+ Thêm GV</Btn></div>
-      {extTeachers.length === 0 ? <div className="text-center py-9 text-dim text-xs">Chưa có</div> :
-        <div className="flex flex-col gap-1.5">
+    {sub === "ext" ? (
+      extTeachers.length === 0 ? <div className="text-center py-9 text-dim text-xs">Chưa có giáo viên thuê phòng</div> :
+        <div className="flex flex-col gap-2">
           {extTeachers.map(t => {
-            const h = extRentals.filter(r => r.teacher_id === t.id).reduce((a, r) => a + Number(r.hours), 0);
+            const rs = rentalsOf(t.id);
+            const h = rs.reduce((a, r) => a + Number(r.hours), 0);
             const m = h * t.price_per_hour;
             const paid = isExtPaid(t.id);
             return <div key={t.id} className="bg-card rounded-xl p-3 border border-brd">
-              <div className="flex justify-between items-start">
-                <div className="min-w-0 flex-1">
+              <div className="flex justify-between items-start gap-2">
+                <button className="min-w-0 flex-1 text-left cursor-pointer" onClick={() => setDetail({ kind: "ext", id: t.id })}>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[13px] font-semibold truncate">{t.name}</span>
+                    <span className="text-[14px] font-semibold truncate">{t.name}</span>
                     {paid && <Badge color="green">Đã thu</Badge>}
                   </div>
-                  <div className="text-[10px] text-dim">Phòng {t.room} · {fmt(t.price_per_hour)}đ/tiếng</div>
-                  <div className="text-[11px] text-warn mt-1 font-semibold">{h} tiếng · {fmt(m)}đ</div>
-                </div>
-                <div className="flex gap-1 shrink-0 ml-1.5 flex-wrap justify-end">
-                  <Btn s="sm" v={paid?"success":"orange"} onClick={() => { toggleExtPaid(t.id); showToast(paid?"Bỏ đánh dấu":"Đã thu!"); }}>{paid?"💰":"Thu"}</Btn>
+                  <div className="text-[11px] text-dim">Phòng {t.room} · {fmt(t.price_per_hour)}đ/tiếng</div>
+                  <div className="text-[12px] text-warn mt-1 font-semibold">{rs.length} buổi · {h} tiếng · {fmt(m)}đ</div>
+                  {rs.length > 0 && <div className="text-[11px] text-dim mt-0.5 truncate">Ngày {dayList(rs)}</div>}
+                  <div className="text-[11px] text-accent-soft mt-1 font-semibold">Xem các buổi thuê ›</div>
+                </button>
+                <div className="flex gap-1 shrink-0">
+                  <Btn s="sm" v={paid?"success":"orange"} onClick={() => { toggleExtPaid(t.id); showToast(paid?"Bỏ đánh dấu":"Đã thu!"); }}>{paid?"✓ Đã thu":"Thu"}</Btn>
                   <Btn s="sm" v="ghost" onClick={() => copyRentMsg(t, h, m)}>📋</Btn>
-                  <Btn s="sm" v="ghost" onClick={() => { setSelId(t.id); setModal("addRental"); }}>+ Ca</Btn>
-                  <Btn s="sm" v="danger" onClick={() => delExt(t.id)}>🗑</Btn>
+                  <Btn s="sm" v="ghost" onClick={() => openAdd("addRental", t.id)}>+ Buổi</Btn>
                 </div>
               </div>
             </div>;
           })}
-        </div>}
-    </> : <>
-      <div className="flex justify-end mb-2.5"><Btn s="sm" onClick={() => { setForm({name:"",subject:SUBJECTS[0],payPerShift:0}); setModal("addInt"); }}>+ Thêm GV</Btn></div>
-      {intTeachers.length === 0 ? <div className="text-center py-9 text-dim text-xs">Chưa có</div> :
-        <div className="flex flex-col gap-1.5">
+        </div>
+    ) : (
+      intTeachers.length === 0 ? <div className="text-center py-9 text-dim text-xs">Chưa có giáo viên nội bộ</div> :
+        <div className="flex flex-col gap-2">
           {intTeachers.map(t => {
-            const shifts = intShifts.filter(s => s.teacher_id === t.id).length;
+            const ss = shiftsOf(t.id);
+            const weekly = t.pay_cycle === "week";
+            const wr = weekly ? weekRowsOf(t.id) : [];
+            const unpaidWeeks = wr.filter(w => !w.paid).length;
             const paid = isIntPaid(t.id);
             return <div key={t.id} className="bg-card rounded-xl p-3 border border-brd">
-              <div className="flex justify-between items-start">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[13px] font-semibold truncate">{t.name}</span>
-                    {paid && <Badge color="green">Đã trả lương</Badge>}
+              <div className="flex justify-between items-start gap-2">
+                <button className="min-w-0 flex-1 text-left cursor-pointer" onClick={() => setDetail({ kind: "int", id: t.id })}>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[14px] font-semibold truncate">{t.name}</span>
+                    {weekly && <Badge color="orange">Lương tuần</Badge>}
+                    {!weekly && paid && <Badge color="green">Đã trả lương</Badge>}
+                    {weekly && wr.length > 0 && (unpaidWeeks === 0 ? <Badge color="green">Đã trả đủ</Badge> : <Badge color="red">{unpaidWeeks} tuần chưa trả</Badge>)}
                   </div>
-                  <div className="text-[10px] text-dim">{t.subject} · {fmt(t.pay_per_shift)}đ/ca</div>
-                  <div className="text-[11px] text-accent-soft mt-1 font-semibold">{shifts} ca · {fmt(shifts*t.pay_per_shift)}đ</div>
-                </div>
-                <div className="flex gap-1 shrink-0 ml-1.5 flex-wrap justify-end">
-                  <Btn s="sm" v={paid?"success":"orange"} onClick={() => { toggleIntPaid(t.id); showToast(paid?"Bỏ đánh dấu":"Đã trả lương!"); }}>{paid?"✓":"Trả"}</Btn>
-                  <Btn s="sm" v="ghost" onClick={() => { setSelId(t.id); setModal("addShift"); }}>+ Ca</Btn>
-                  <Btn s="sm" v="danger" onClick={() => delInt(t.id)}>🗑</Btn>
+                  <div className="text-[11px] text-dim">{t.subject} · {fmt(t.pay_per_shift)}đ/ca</div>
+                  <div className="text-[12px] text-accent-soft mt-1 font-semibold">{ss.length} ca · {fmt(ss.length * t.pay_per_shift)}đ</div>
+                  {ss.length > 0 && <div className="text-[11px] text-dim mt-0.5 truncate">Ngày {dayList(ss)}</div>}
+                  <div className="text-[11px] text-accent-soft mt-1 font-semibold">Xem các ca dạy ›</div>
+                </button>
+                <div className="flex gap-1 shrink-0">
+                  {weekly
+                    ? <Btn s="sm" v={wr.length > 0 && unpaidWeeks === 0 ? "success" : "orange"} onClick={() => setDetail({ kind: "int", id: t.id })}>Trả theo tuần</Btn>
+                    : <Btn s="sm" v={paid?"success":"orange"} onClick={() => { toggleIntPaid(t.id); showToast(paid?"Bỏ đánh dấu":"Đã trả lương!"); }}>{paid?"✓ Đã trả":"Trả"}</Btn>}
+                  <Btn s="sm" v="ghost" onClick={() => openAdd("addShift", t.id)}>+ Ca</Btn>
                 </div>
               </div>
             </div>;
           })}
-        </div>}
-    </>}
+        </div>
+    )}
 
-    <Modal open={modal==="addExt"} onClose={() => setModal(null)} title="Thêm GV thuê phòng">
+    {dExt && <ExtDetail t={dExt} rentals={rentalsOf(dExt.id)} month={month} setMonth={setMonth}
+      paid={isExtPaid(dExt.id)} onTogglePaid={() => toggleExtPaid(dExt.id)}
+      onCopy={() => { const rs = rentalsOf(dExt.id); const h = rs.reduce((a, r) => a + Number(r.hours), 0); copyRentMsg(dExt, h, h * dExt.price_per_hour); }}
+      onAdd={() => openAdd("addRental", dExt.id)} onEdit={() => openExtForm(dExt)} onDelete={() => delExt(dExt)}
+      onDelRental={delRental} onClose={() => setDetail(null)} />}
+
+    {dInt && <IntDetail t={dInt} shifts={shiftsOf(dInt.id)} weekRows={weekRowsOf(dInt.id)} month={month} setMonth={setMonth}
+      paid={isIntPaid(dInt.id)} onTogglePaid={() => toggleIntPaid(dInt.id)} onToggleWeek={(w) => toggleWeekPaid(dInt.id, w.start)}
+      onAdd={() => openAdd("addShift", dInt.id)} onEdit={() => openIntForm(dInt)} onDelete={() => delInt(dInt)}
+      onDelShift={delShift} onClose={() => setDetail(null)} />}
+
+    <Modal open={modal==="extForm"} onClose={() => setModal(null)} title={form.id ? "Sửa GV thuê phòng" : "Thêm GV thuê phòng"}>
       <Inp label="Tên" value={form.name||""} onChange={e => setForm(p=>({...p,name:e.target.value}))} />
-      <Sel label="Phòng" value={form.room||ROOMS[0]} onChange={e => setForm(p=>({...p,room:e.target.value}))} options={ROOMS} />
-      <Inp label="Đơn giá (đ/tiếng)" type="number" value={form.pricePerHour||0} onChange={e => setForm(p=>({...p,pricePerHour:parseInt(e.target.value)||0}))} />
-      <Btn onClick={addExt} className="w-full justify-center">Thêm</Btn>
+      <Sel label="Phòng" value={form.room||ROOMS[0]} onChange={e => setForm(p=>({...p,room:e.target.value}))} options={roomOptions} />
+      <Inp label="Đơn giá (đ/tiếng)" type="number" inputMode="numeric" value={form.pricePerHour||0} onChange={e => setForm(p=>({...p,pricePerHour:parseInt(e.target.value)||0}))} />
+      <Btn onClick={saveExt} className="w-full justify-center">{form.id ? "Lưu" : "Thêm"}</Btn>
     </Modal>
-    <Modal open={modal==="addRental"} onClose={() => setModal(null)} title="Thêm ca thuê">
+    <Modal open={modal==="addRental"} onClose={() => setModal(null)} title="Thêm buổi thuê phòng">
       <Inp label="Ngày" type="date" value={shiftDate} onChange={e => setShiftDate(e.target.value)} />
-      <Inp label="Số tiếng" type="number" step="0.5" value={rentalHours} onChange={e => setRentalHours(parseFloat(e.target.value)||0)} />
+      <Inp label="Số tiếng" type="number" inputMode="decimal" step="0.5" value={rentalHours} onChange={e => setRentalHours(parseFloat(e.target.value)||0)} />
       <Btn onClick={addRental} className="w-full justify-center">Lưu</Btn>
     </Modal>
-    <Modal open={modal==="addInt"} onClose={() => setModal(null)} title="Thêm GV nội bộ">
+    <Modal open={modal==="intForm"} onClose={() => setModal(null)} title={form.id ? "Sửa GV nội bộ" : "Thêm GV nội bộ"}>
       <Inp label="Tên" value={form.name||""} onChange={e => setForm(p=>({...p,name:e.target.value}))} />
-      <Sel label="Môn" value={form.subject||SUBJECTS[0]} onChange={e => setForm(p=>({...p,subject:e.target.value}))} options={SUBJECTS} />
-      <Inp label="Lương/ca (đ)" type="number" value={form.payPerShift||0} onChange={e => setForm(p=>({...p,payPerShift:parseInt(e.target.value)||0}))} />
-      <Btn onClick={addInt} className="w-full justify-center">Thêm</Btn>
+      <Sel label="Môn" value={form.subject||SUBJECTS[0]} onChange={e => setForm(p=>({...p,subject:e.target.value}))} options={subjectOptions} />
+      <Inp label="Lương/ca (đ)" type="number" inputMode="numeric" value={form.payPerShift||0} onChange={e => setForm(p=>({...p,payPerShift:parseInt(e.target.value)||0}))} />
+      <label className="block text-[11px] text-dim font-medium mb-1">Trả lương theo</label>
+      <div className="flex gap-1 p-0.5 bg-inp border border-brd rounded-lg mb-3">
+        {[{k:"month",l:"Tháng"},{k:"week",l:"Tuần"}].map(o =>
+          <button key={o.k} onClick={() => setForm(p=>({...p,payCycle:o.k}))} className={`flex-1 py-2 rounded-md text-[12px] cursor-pointer transition-all ${(form.payCycle||"month")===o.k?"bg-accent text-white font-semibold":"text-dim"}`}>{o.l}</button>
+        )}
+      </div>
+      <Btn onClick={saveInt} className="w-full justify-center">{form.id ? "Lưu" : "Thêm"}</Btn>
     </Modal>
-    <Modal open={modal==="addShift"} onClose={() => setModal(null)} title="Chấm ca">
+    <Modal open={modal==="addShift"} onClose={() => setModal(null)} title="Chấm ca dạy">
       <Inp label="Ngày" type="date" value={shiftDate} onChange={e => setShiftDate(e.target.value)} />
-      <Inp label="Ghi chú" value={shiftNote} onChange={e => setShiftNote(e.target.value)} placeholder="VD: dạy Toán 10" />
+      <Inp label="Ghi chú (không bắt buộc)" value={shiftNote} onChange={e => setShiftNote(e.target.value)} placeholder="VD: dạy thay lớp Toán 10" />
       <Btn onClick={addShift} className="w-full justify-center">Lưu</Btn>
     </Modal>
   </div>;
@@ -788,16 +1103,15 @@ function FinancePage({ students, expenses, setExpenses, month, setMonth, monthLa
 
   return <div className="p-3.5 max-w-lg mx-auto fade-in">
     <div className="flex justify-between items-center mb-3">
-      <h2 className="text-[17px] font-extrabold">Thu chi</h2>
+      <h2 className="font-brand text-[19px] font-extrabold">Thu chi</h2>
       <div className="flex gap-1.5 items-center">
-        <Btn s="sm" v="ghost" onClick={exportCSV}>📥 Excel</Btn>
-        <input type="month" value={month} onChange={e => setMonth(e.target.value)} className="bg-inp border border-brd rounded-lg px-2 py-1.5 text-white text-[11px] outline-none" />
+        <Btn s="sm" v="ghost" onClick={exportCSV}>📥 Xuất Excel</Btn>
       </div>
     </div>
 
     <div className="grid grid-cols-2 gap-2 mb-4">
       {[{l:"Học phí",v:`${fmt(rev.tuition/1000)}k`,c:"border-l-ok text-ok"},{l:"Thuê phòng",v:`${fmt(rev.rental/1000)}k`,c:"border-l-warn text-warn"},{l:"Tổng chi",v:`${fmt(rev.totalExp/1000)}k`,c:"border-l-bad text-bad",sub:`Lương GV: ${fmt(rev.teacherPay/1000)}k`},{l:"Lợi nhuận",v:`${fmt(rev.net/1000)}k`,c:`${rev.net>=0?"border-l-ok text-ok":"border-l-bad text-bad"}`}].map((s,i) =>
-        <div key={i} className={`bg-card-alt rounded-xl p-3 border-l-[3px] ${s.c}`}>
+        <div key={i} className={`bg-card shadow-sm rounded-xl p-3 border-l-[3px] ${s.c}`}>
           <div className="text-[10px] text-dim font-medium uppercase tracking-wider mb-1">{s.l}</div>
           <div className="text-xl font-extrabold">{s.v}</div>
           {s.sub && <div className="text-[10px] text-dim mt-0.5">{s.sub}</div>}
